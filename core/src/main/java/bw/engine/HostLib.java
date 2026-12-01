@@ -60,7 +60,7 @@ public final class HostLib {
         LuaTable sexy = new LuaTable();
         reg(sexy, "GetFilesInDirectory", (v, a) -> getFilesInDirectory(LuaVM.tostr(a.length > 0 ? a[0] : "*")));
         reg(sexy, "StrLess", (v, a) -> new Object[]{LuaVM.tostr(a[0]).compareToIgnoreCase(LuaVM.tostr(a[1])) < 0});
-        reg(sexy, "NextRand", (v, a) -> new Object[]{java.util.concurrent.ThreadLocalRandom.current().nextInt()});
+        reg(sexy, "NextRand", (v, a) -> new Object[]{java.util.concurrent.ThreadLocalRandom.current().nextDouble()});
         reg(sexy, "NumToCommaStr", (v, a) -> new Object[]{String.format("%,d", (long) ((Number) LuaVM.toNumber(a[0])).doubleValue())});
         reg(sexy, "PrintWarning", (v, a) -> new Object[0]);
         for (String s : new String[]{"DebugMsgBox", "DoHandCursor", "DoPointerCursor", "SetMouseVisible",
@@ -86,6 +86,32 @@ public final class HostLib {
 
         // the scripts strip this suffix from the names returned by sexy.GetFilesInDirectory
         g.put("EXTENSION", ".lua");
+
+        // setprot(class, instance[, level]) gives the instance the class as its prototype, which is how
+        // the scripts build objects (BookManager:Init does exactly this). One-argument calls just mark a
+        // table as protected, so they are a no-op here.
+        g.put("setprot", (LuaFunction) (v, a) -> {
+            if (a.length >= 2 && a[0] instanceof LuaTable && a[1] instanceof LuaTable) {
+                LuaTable cls = (LuaTable) a[0];
+                LuaTable inst = (LuaTable) a[1];
+                if (inst.meta == null) inst.meta = new LuaTable();
+                inst.meta.put("__index", cls);
+            }
+            return new Object[0];
+        });
+
+        // Links a Lua widget object to the host widget it wraps. The scripts call this as
+        // SetLinkedObject(theCObj, self) (see LuaWidget:Init), so take whichever argument is the Lua table.
+        g.put("SetLinkedObject", (LuaFunction) (v, a) -> {
+            if (a.length >= 2) {
+                if (a[0] instanceof LuaTable) {
+                    ((LuaTable) a[0]).put("mCObj", a[1]);
+                } else if (a[1] instanceof LuaTable) {
+                    ((LuaTable) a[1]).put("mCObj", a[0]);
+                }
+            }
+            return new Object[0];
+        });
 
         g.put("Rand", (LuaFunction) (v, a) -> new Object[]{java.util.concurrent.ThreadLocalRandom.current().nextInt()});
         g.put("IntUpdateLexWB", (LuaFunction) (v, a) -> new Object[0]);

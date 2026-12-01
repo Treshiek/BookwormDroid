@@ -455,10 +455,22 @@ public final class LuaVM {
     }
 
     public Object index(Object o, Object k) {
+        // every table has an implicit setprot(class, instance[, level]) in the original VM: it makes the
+        // instance inherit the class (Bookworm's scripts build objects that way)
+        if (o instanceof LuaTable && "setprot".equals(k)) {
+            Object raw = ((LuaTable) o).get(k);
+            if (raw != null) return raw;
+            return SETPROT_FN;
+        }
         LuaObject fb = null;                       // linked host object of the first table in the chain
-        for (int loop = 0; loop < 100; loop++) {
+        java.util.IdentityHashMap<Object, Boolean> seen = null;
+        for (int loop = 0; loop < 1000; loop++) {
             if (o instanceof LuaTable) {
                 LuaTable t = (LuaTable) o;
+                // the class tables of this game inherit from their own metatable, so the chain can cycle;
+                // a repeated table simply means "not found"
+                if (seen == null) seen = new java.util.IdentityHashMap<>();
+                if (seen.put(t, Boolean.TRUE) != null) return fb == null ? null : fb.lookup(k);
                 if (fb == null) fb = t.fallback;
                 Object v = t.get(k);
                 if (v != null) return v;
@@ -483,8 +495,16 @@ public final class LuaVM {
     }
 
     private static final LuaFunction NOOP = (vm, a) -> new Object[0];
-    /** every table has an implicit "setprot" method (property protection) in the original VM; treated as a no-op. */
-    private static Object SETPROT_FALLBACK(Object k) { return "setprot".equals(k) ? NOOP : null; }
+    /** setprot(class, instance, level): the instance gets the class as its prototype. */
+    private static final LuaFunction SETPROT_FN = (vm, a) -> {
+        if (a.length >= 2 && a[0] instanceof LuaTable && a[1] instanceof LuaTable && a[0] != a[1]) {
+            LuaTable cls = (LuaTable) a[0];
+            LuaTable inst = (LuaTable) a[1];
+            if (inst.meta == null) inst.meta = new LuaTable();
+            inst.meta.put("__index", cls);
+        }
+        return new Object[0];
+    };
 
     public void setindex(Object o, Object k, Object v) {
         // the shipped scripts contain assignments like `t.mAltarPAMS[i] = nil` on a nil field (typo for mAltarPAMs);

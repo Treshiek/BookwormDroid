@@ -1,0 +1,130 @@
+package bw.engine;
+
+import bw.lua.LuaFunction;
+import bw.lua.LuaObject;
+import bw.lua.LuaVM;
+
+/**
+ * A PopCap image resource: an ARGB bitmap, optionally a cel sheet (N columns), and — for images the
+ * scripts create at runtime — a writable surface with its own Graphics.
+ *
+ * <p>The shipped art is split into `name.gif` plus `name_.gif`, where the second file carries the
+ * alpha mask. {@link Resources} merges them on load.
+ */
+public final class ImageRes implements LuaObject {
+    public final String name;
+    public int w, h;
+    public int[] px = new int[0];
+    public int cols = 1, rows = 1;
+
+    private Surface surface;
+    private Gfx graphics;
+
+    public interface Loader { Decoder.Image load(); }
+    private final Loader loader;
+    private boolean tried;
+
+    public ImageRes(String name) { this.name = name; this.loader = null; }
+
+    /** lazily decoded resource: the pixels are only pulled in when something draws the image */
+    public ImageRes(String name, int declaredCols, Loader loader) {
+        this.name = name;
+        this.cols = Math.max(1, declaredCols);
+        this.loader = loader;
+    }
+
+    public void ensure() {
+        if (px.length != 0 || loader == null || tried) return;
+        tried = true;
+        Decoder.Image im = loader.load();
+        if (im != null) { w = im.w; h = im.h; px = im.px; }
+    }
+
+    public ImageRes(String name, int w, int h, int[] px, int cols) {
+        this.name = name;
+        this.w = w;
+        this.h = h;
+        this.px = px;
+        this.cols = Math.max(1, cols);
+        this.loader = null;
+    }
+
+    public int celW() { return cols <= 1 ? w : w / cols; }
+    public int celH() { return rows <= 1 ? h : h / rows; }
+    public int numCels() { return cols * rows; }
+
+    /** {x, y, w, h} of a cel, clamped to the image. */
+    public int[] celRect(int cel) {
+        int cw = celW(), ch = celH();
+        int c = Math.max(0, Math.min(numCels() - 1, cel));
+        int cx = (c % cols) * cw, cy = (c / cols) * ch;
+        if (cx + cw > w) cw = Math.max(0, w - cx);
+        if (cy + ch > h) ch = Math.max(0, h - cy);
+        return new int[]{cx, cy, cw, ch};
+    }
+
+    public void create(int cw, int ch) {
+        this.w = Math.max(1, cw);
+        this.h = Math.max(1, ch);
+        this.surface = new Surface(this.w, this.h);
+        this.px = surface.px;
+        this.cols = 1;
+        this.rows = 1;
+        this.graphics = new Gfx(surface);
+    }
+
+    public Surface surface() {
+        if (surface == null) {
+            surface = new Surface(w, h);
+            surface.px.getClass();
+            System.arraycopy(px, 0, surface.px, 0, Math.min(px.length, surface.px.length));
+            px = surface.px;
+            graphics = new Gfx(surface);
+        }
+        return surface;
+    }
+
+    public Gfx graphics() {
+        if (graphics == null) graphics = new Gfx(surface());
+        return graphics;
+    }
+
+    @Override
+    public Object index(Object key) {
+        if (!(key instanceof String)) return null;
+        switch ((String) key) {
+            case "Create": return (LuaFunction) (vm, a) -> { create(i(a, 0, w), i(a, 1, h)); return new Object[0]; };
+            case "Clear": return (LuaFunction) (vm, a) -> {
+                Surface s = surface();
+                java.util.Arrays.fill(s.px, 0);
+                return new Object[0];
+            };
+            case "GetGraphics": return (LuaFunction) (vm, a) -> new Object[]{graphics()};
+            // the original converts the buffer to a palette; nothing to do for a true-colour target
+            case "Palletize": return (LuaFunction) (vm, a) -> new Object[0];
+            case "GetWidth": return (LuaFunction) (vm, a) -> new Object[]{w};
+            case "GetHeight": return (LuaFunction) (vm, a) -> new Object[]{h};
+            case "GetCelWidth": return (LuaFunction) (vm, a) -> new Object[]{celW()};
+            case "GetCelHeight": return (LuaFunction) (vm, a) -> new Object[]{celH()};
+            case "GetNumCels": return (LuaFunction) (vm, a) -> new Object[]{numCels()};
+            case "GetNumCols": return (LuaFunction) (vm, a) -> new Object[]{cols};
+            case "GetCelRect": return (LuaFunction) (vm, a) -> {
+                int[] r = celRect(i(a, 0, 0));
+                return new Object[]{r[0], r[1], r[2], r[3]};
+            };
+            case "SetCel": case "SetNumCols": return (LuaFunction) (vm, a) -> new Object[0];
+            default: return null;
+        }
+    }
+
+    private static int i(Object[] a, int n, int def) {
+        return n < a.length && a[n] instanceof Number ? ((Number) a[n]).intValue() : def;
+    }
+
+    @Override
+    public String toString() { return name + "(" + w + "x" + h + ")"; }
+
+    static Object[] noResult() { return new Object[0]; }
+
+    static LuaVM unused() { return null; }
+}

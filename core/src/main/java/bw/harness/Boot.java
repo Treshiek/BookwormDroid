@@ -115,7 +115,7 @@ public final class Boot {
         return f[0];
     }
 
-    private static byte[] find(Map<String, byte[]> files, String name) {
+    public static byte[] find(Map<String, byte[]> files, String name) {
         byte[] b = files.get(name);
         if (b != null) return b;
         String lower = name.toLowerCase();
@@ -126,7 +126,7 @@ public final class Boot {
     }
 
     /** resolves a Lua-side chunk name ("common.lua", "scripts\\x.lua") to pak data */
-    private static byte[] resolve(Map<String, byte[]> files, String name) {
+    public static byte[] resolve(Map<String, byte[]> files, String name) {
         String n = name.replace('\\', '/').toLowerCase();
         // require "x.lua" means the bytecode file x.luc; scripts look up from the scripts/ root
         String base = n.endsWith(".lua") || n.endsWith(".luc") ? n.substring(0, n.length() - 4) : n;
