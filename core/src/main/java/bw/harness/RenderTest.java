@@ -70,6 +70,16 @@ public final class RenderTest {
             System.out.println("selftest3: " + eval(vm, "local t = {'x','y'} local n = 0 for i = 0, 1 do n = n + 1 end return n .. ' ' .. table.concat(t, ',', 0, 1)"));
             System.out.println("selftest4: " + eval(vm, "local a = nil if a == nil then return 'nil-eq-ok' end return 'nil-eq-broken'"));
         }
+        // the book screen's built-in buttons: the C++ screen published them as globals (and as members
+        // of the manager); BookManager:Setup/C:InitComponentCoords key the component table by them.
+        Map<String, bw.engine.Widget> buttons = new LinkedHashMap<>();
+        int bi = 0;
+        for (String id : new String[]{"ButtonId_Continue", "ButtonId_Options", "ButtonId_Back"}) {
+            bw.engine.Widget button = new bw.engine.Widget(id.hashCode(), 560 + bi * 80, 540, 70, 50);
+            buttons.put(id, button);
+            vm.globals.put(id, button);
+            bi++;
+        }
         Object bookManager = null;
         try {
             // BookManager:Init builds the instance (LuaWidget:new + setprot) and returns it
@@ -77,6 +87,9 @@ public final class RenderTest {
         } catch (LuaError e) {
             System.out.println("BookManager construction failed -> " + e.getMessage());
         }
+        if (bookManager instanceof LuaTable)
+            for (Map.Entry<String, bw.engine.Widget> e : buttons.entrySet())
+                ((LuaTable) bookManager).put(e.getKey(), e.getValue());
         if (bookManager != null) {
             try {
 
@@ -94,14 +107,27 @@ public final class RenderTest {
         if (bookManager != null) {
             final Object bm = bookManager;
             vm.globals.put("gBookManager", bm);
-            step("SelectBookNumber(1)", () -> call(vm, bm, "SelectBookNumber", 1));
-            step("LoadBookScripts", () -> call(vm, bm, "LoadBookScripts"));
-            step("LoadChapterSelScreenResources", () -> call(vm, bm, "LoadChapterSelScreenResources"));
+            // Setup is the real entry point: it loads the book scripts and builds the component
+            // coordinate table the book screen is laid out from.
+            step("Setup", () -> call(vm, bm, "Setup"));
+            // SelectBookNumber(bookNum, bLoadResources): the second argument is what makes the book load
+            // its chapter-select screen resources (Book:LoadChapterSelScreenResources).
+            step("SelectBookNumber(1, true)", () -> call(vm, bm, "SelectBookNumber", 1, Boolean.TRUE));
             step("InitComponentCoords", () -> call(vm, bm, "InitComponentCoords"));
+            if (System.getenv("BW_DEBUG") != null) {
+                Object cc = vm.index(bm, "mComponentCoords");
+                System.out.println("self.mComponentCoords = " + cc
+                        + (cc instanceof LuaTable ? " size=" + ((LuaTable) cc).size() + " keys=" + ((LuaTable) cc).keys() : ""));
+                System.out.println("global mComponentCoords = " + vm.globals.get("mComponentCoords"));
+                System.out.println("self.mSelectedBook = " + vm.index(bm, "mSelectedBook"));
+                System.out.println("global mSelectedBook = " + vm.globals.get("mSelectedBook"));
+            }
+            // the chapter-select screen is drawn by the selected book through BookManager:Draw
             step("Draw", () -> call(vm, bm, "Draw", g));
         }
 
         write(out, screen);
+        System.out.println("blits: " + Surface.blitCalls);
         System.out.println("images decoded: " + resources.decodedImages + "  failed: " + resources.decodeFailures);
         if (!App.unimplemented.isEmpty()) System.out.println("gCApp calls not implemented: " + App.unimplemented);
         if (!missing.isEmpty()) System.out.println("globals that stayed nil: " + missing.size());

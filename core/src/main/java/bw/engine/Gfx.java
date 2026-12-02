@@ -7,6 +7,7 @@ import bw.lua.LuaVM;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.LinkedList;
 
 /**
  * The Graphics object the scripts draw with (gCApp:GetGraphics(), image:GetGraphics()).
@@ -23,7 +24,9 @@ public final class Gfx implements LuaObject {
     private FontRes font;
 
     private final Deque<int[]> state = new ArrayDeque<>();
-    private final Deque<FontRes> fontState = new ArrayDeque<>();
+    // LinkedList, not ArrayDeque: the font stack starts out empty (the saved font is null) and
+    // ArrayDeque rejects null push, which is what the first PushState in the draw path does.
+    private final Deque<FontRes> fontState = new LinkedList<>();
 
     public Gfx(Surface target) {
         this.target = target;
@@ -41,6 +44,10 @@ public final class Gfx implements LuaObject {
     }
 
     private Object[] call(LuaVM vm, String m, Object[] a) {
+        // the original binding registers these as methods, so the scripts call them with ':' and
+        // the object itself arrives as argument 0. Plain-call style also works.
+        if (a.length > 0 && (a[0] == this || (a[0] instanceof LuaTable && ((LuaTable) a[0]).fallback == this)))
+            a = java.util.Arrays.copyOfRange(a, 1, a.length);
         switch (m) {
             case "SetColor":
                 cr = argb(a, 0, cr); cg = argb(a, 1, cg); cb = argb(a, 2, cb); ca = argb(a, 3, ca);
@@ -79,9 +86,11 @@ public final class Gfx implements LuaObject {
             case "GetWordWrappedHeight": return new Object[]{font == null ? 0 : font.wrappedHeight(vm, a)};
             case "BreakupString": return new Object[]{font == null ? 0 : font.wrappedHeight(vm, a)};
             case "DrawImage": {
-                Object img = a.length > 0 ? a[0] : null;
+                Object raw = a.length > 0 ? a[0] : null;
+                Object img = raw;
                 if (img instanceof LuaTable) img = ((LuaTable) img).fallback;
                 if (img instanceof ImageRes) drawImage((ImageRes) img, 0, num(a, 1, 0), num(a, 2, 0));
+                else App.unimplemented.merge("DrawImage(" + raw + ")", 1, Integer::sum);
                 return NONE;
             }
             case "DrawImageCel": {
@@ -97,7 +106,7 @@ public final class Gfx implements LuaObject {
                     ImageRes im = (ImageRes) img;
                     int[] r = im.celRect(num(a, 3, 0));
                     target.blitMirrored(im.px, im.w, im.h, r[0], r[1], r[2], r[3],
-                            x(num(a, 1, 0)), y(num(a, 2, 0)), drawMode, colorize, cr, cg, cb, ca);
+                            x(num(a, 1, 0)), y(num(a, 2, 0)), drawMode, colorize, cr, cg, cb, alphaOf(im));
                 }
                 return NONE;
             }
@@ -109,7 +118,7 @@ public final class Gfx implements LuaObject {
                     double deg = a.length > 3 ? LuaVM.toNumber(a[3]).doubleValue() : 0;
                     int[] r = im.celRect(a.length > 4 ? num(a, 4, 0) : 0);
                     target.blitRotated(im.px, im.w, im.h, r[0], r[1], r[2], r[3],
-                            x(num(a, 1, 0)), y(num(a, 2, 0)), deg, colorize, cr, cg, cb, ca);
+                            x(num(a, 1, 0)), y(num(a, 2, 0)), deg, colorize, cr, cg, cb, alphaOf(im));
                 }
                 return NONE;
             }
@@ -121,7 +130,7 @@ public final class Gfx implements LuaObject {
                     int dx = x(num(a, 1, 0)), dy = y(num(a, 2, 0)), dw = num(a, 3, im.w), dh = num(a, 4, im.h);
                     for (int yy = 0; yy < dh; yy += im.h)
                         for (int xx = 0; xx < dw; xx += im.w)
-                            target.blit(im.px, im.w, im.h, 0, 0, im.w, im.h, dx + xx, dy + yy, drawMode, colorize, cr, cg, cb, ca);
+                            target.blit(im.px, im.w, im.h, 0, 0, im.w, im.h, dx + xx, dy + yy, drawMode, colorize, cr, cg, cb, alphaOf(im));
                 }
                 return NONE;
             }
@@ -171,13 +180,13 @@ public final class Gfx implements LuaObject {
     /** draws one source rectangle of an image with the current state (used by the font renderer) */
     void drawCelRaw(ImageRes im, int[] r, int dx, int dy) {
         im.ensure();
-        target.blit(im.px, im.w, im.h, r[0], r[1], r[2], r[3], x(dx), y(dy), drawMode, colorize, cr, cg, cb, ca);
+        target.blit(im.px, im.w, im.h, r[0], r[1], r[2], r[3], x(dx), y(dy), drawMode, colorize, cr, cg, cb, alphaOf(im));
     }
 
     private void drawImage(ImageRes im, int cel, int dx, int dy) {
         im.ensure();
         int[] r = im.celRect(cel);
-        target.blit(im.px, im.w, im.h, r[0], r[1], r[2], r[3], x(dx), y(dy), drawMode, colorize, cr, cg, cb, ca);
+        target.blit(im.px, im.w, im.h, r[0], r[1], r[2], r[3], x(dx), y(dy), drawMode, colorize, cr, cg, cb, alphaOf(im));
     }
 
     /** PopCap DrawImageBox(img, x, y, w, h[, srcX, srcY, srcW, srcH]) */
@@ -188,25 +197,28 @@ public final class Gfx implements LuaObject {
         int sww = a.length > 7 ? num(a, 7, im.w) : im.w, shh = a.length > 8 ? num(a, 8, im.h) : im.h;
         int cw = Math.max(1, Math.min(sww / 3, 16)), ch = Math.max(1, Math.min(shh / 3, 16));
         // corners
-        target.blit(im.px, im.w, im.h, sx, sy, cw, ch, dx, dy, drawMode, colorize, cr, cg, cb, ca);
-        target.blit(im.px, im.w, im.h, sx + sww - cw, sy, cw, ch, dx + dw - cw, dy, drawMode, colorize, cr, cg, cb, ca);
-        target.blit(im.px, im.w, im.h, sx, sy + shh - ch, cw, ch, dx, dy + dh - ch, drawMode, colorize, cr, cg, cb, ca);
-        target.blit(im.px, im.w, im.h, sx + sww - cw, sy + shh - ch, cw, ch, dx + dw - cw, dy + dh - ch, drawMode, colorize, cr, cg, cb, ca);
+        target.blit(im.px, im.w, im.h, sx, sy, cw, ch, dx, dy, drawMode, colorize, cr, cg, cb, alphaOf(im));
+        target.blit(im.px, im.w, im.h, sx + sww - cw, sy, cw, ch, dx + dw - cw, dy, drawMode, colorize, cr, cg, cb, alphaOf(im));
+        target.blit(im.px, im.w, im.h, sx, sy + shh - ch, cw, ch, dx, dy + dh - ch, drawMode, colorize, cr, cg, cb, alphaOf(im));
+        target.blit(im.px, im.w, im.h, sx + sww - cw, sy + shh - ch, cw, ch, dx + dw - cw, dy + dh - ch, drawMode, colorize, cr, cg, cb, alphaOf(im));
         // edges and centre are stretched one pixel column at a time
         for (int i = cw; i < dw - cw; i += Math.max(1, cw)) {
             int sw2 = Math.min(cw, dw - cw - i);
-            target.blit(im.px, im.w, im.h, sx + cw, sy, 1, ch, dx + i, dy, drawMode, colorize, cr, cg, cb, ca);
-            target.blit(im.px, im.w, im.h, sx + cw, sy + shh - ch, 1, ch, dx + i, dy + dh - ch, drawMode, colorize, cr, cg, cb, ca);
+            target.blit(im.px, im.w, im.h, sx + cw, sy, 1, ch, dx + i, dy, drawMode, colorize, cr, cg, cb, alphaOf(im));
+            target.blit(im.px, im.w, im.h, sx + cw, sy + shh - ch, 1, ch, dx + i, dy + dh - ch, drawMode, colorize, cr, cg, cb, alphaOf(im));
             if (sw2 <= 0) break;
         }
         for (int j = ch; j < dh - ch; j += Math.max(1, ch)) {
-            target.blit(im.px, im.w, im.h, sx, sy + ch, cw, 1, dx, dy + j, drawMode, colorize, cr, cg, cb, ca);
-            target.blit(im.px, im.w, im.h, sx + sww - cw, sy + ch, cw, 1, dx + dw - cw, dy + j, drawMode, colorize, cr, cg, cb, ca);
+            target.blit(im.px, im.w, im.h, sx, sy + ch, cw, 1, dx, dy + j, drawMode, colorize, cr, cg, cb, alphaOf(im));
+            target.blit(im.px, im.w, im.h, sx + sww - cw, sy + ch, cw, 1, dx + dw - cw, dy + j, drawMode, colorize, cr, cg, cb, alphaOf(im));
         }
         for (int j = ch; j < dh - ch; j += Math.max(1, ch))
             for (int i = cw; i < dw - cw; i += Math.max(1, cw))
-                target.blit(im.px, im.w, im.h, sx + cw, sy + ch, 1, 1, dx + i, dy + j, drawMode, colorize, cr, cg, cb, ca);
+                target.blit(im.px, im.w, im.h, sx + cw, sy + ch, 1, 1, dx + i, dy + j, drawMode, colorize, cr, cg, cb, alphaOf(im));
     }
+
+    /** the draw alpha for an image: the graphics alpha scaled by the image's own fade. */
+    private int alphaOf(ImageRes im) { return ca * Math.max(0, Math.min(255, im.alpha)) / 255; }
 
     private int x(int v) { return v + tx; }
     private int y(int v) { return v + ty; }

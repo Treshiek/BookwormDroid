@@ -16,6 +16,8 @@ public final class ImageRes implements LuaObject {
     public int w, h;
     public int[] px = new int[0];
     public int cols = 1, rows = 1;
+    /** 0..255 fade applied when this image is drawn (the scripts fade chapter icons in and out). */
+    public int alpha = 255;
 
     private Surface surface;
     private Gfx graphics;
@@ -102,8 +104,13 @@ public final class ImageRes implements LuaObject {
             case "GetGraphics": return (LuaFunction) (vm, a) -> new Object[]{graphics()};
             // the original converts the buffer to a palette; nothing to do for a true-colour target
             case "Palletize": return (LuaFunction) (vm, a) -> new Object[0];
-            case "GetWidth": return (LuaFunction) (vm, a) -> new Object[]{w};
-            case "GetHeight": return (LuaFunction) (vm, a) -> new Object[]{h};
+            case "SetAlpha": return (LuaFunction) (vm, a) -> {
+                alpha = Math.max(0, Math.min(255, i(a, 0, 255)));
+                return new Object[0];
+            };
+            case "GetAlpha": return (LuaFunction) (vm, a) -> new Object[]{alpha};
+            case "GetWidth": return (LuaFunction) (vm, a) -> { ensure(); return new Object[]{w}; };
+            case "GetHeight": return (LuaFunction) (vm, a) -> { ensure(); return new Object[]{h}; };
             case "GetCelWidth": return (LuaFunction) (vm, a) -> new Object[]{celW()};
             case "GetCelHeight": return (LuaFunction) (vm, a) -> new Object[]{celH()};
             case "GetNumCels": return (LuaFunction) (vm, a) -> new Object[]{numCels()};
@@ -115,6 +122,30 @@ public final class ImageRes implements LuaObject {
             case "SetCel": case "SetNumCols": return (LuaFunction) (vm, a) -> new Object[0];
             default: return null;
         }
+    }
+
+    /** accepts the image itself or the Lua table wrapping it (the scripts keep them as tables). */
+    public static ImageRes of(Object o) {
+        if (o instanceof ImageRes) return (ImageRes) o;
+        if (o instanceof bw.lua.LuaTable && ((bw.lua.LuaTable) o).fallback instanceof ImageRes)
+            return (ImageRes) ((bw.lua.LuaTable) o).fallback;
+        return null;
+    }
+
+    /** {xOff, yOff, width, height} of the opaque part of the image, or the whole image if empty. */
+    public int[] offsetRect() {
+        ensure();
+        int x0 = w, y0 = h, x1 = -1, y1 = -1;
+        for (int yy = 0; yy < h; yy++)
+            for (int xx = 0; xx < w; xx++) {
+                if ((px[yy * w + xx] >>> 24) == 0) continue;
+                if (xx < x0) x0 = xx;
+                if (yy < y0) y0 = yy;
+                if (xx > x1) x1 = xx;
+                if (yy > y1) y1 = yy;
+            }
+        if (x1 < 0) return new int[]{0, 0, w, h};
+        return new int[]{x0, y0, x1 - x0 + 1, y1 - y0 + 1};
     }
 
     private static int i(Object[] a, int n, int def) {

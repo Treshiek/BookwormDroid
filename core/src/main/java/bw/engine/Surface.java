@@ -12,6 +12,8 @@ public final class Surface {
 
     public final int w, h;
     public final int[] px;
+    /** diagnostics: how many blits reached a surface (0 means the draw path never touched pixels) */
+    public static int blitCalls;
 
     private int cx0, cy0, cx1, cy1;
 
@@ -62,6 +64,7 @@ public final class Surface {
      */
     public void blit(int[] src, int sw, int sh, int sx, int sy, int cw, int ch,
                      int dx, int dy, int mode, boolean colorize, int tr, int tg, int tb, int tintAlpha) {
+        blitCalls++;
         int x0 = Math.max(cx0, dx), y0 = Math.max(cy0, dy);
         int x1 = Math.min(cx1, dx + cw), y1 = Math.min(cy1, dy + ch);
         for (int yy = y0; yy < y1; yy++) {
@@ -87,6 +90,7 @@ public final class Surface {
 
     public void blitMirrored(int[] src, int sw, int sh, int sx, int sy, int cw, int ch,
                              int dx, int dy, int mode, boolean colorize, int tr, int tg, int tb, int tintAlpha) {
+        blitCalls++;
         int x0 = Math.max(cx0, dx), y0 = Math.max(cy0, dy);
         int x1 = Math.min(cx1, dx + cw), y1 = Math.min(cy1, dy + ch);
         for (int yy = y0; yy < y1; yy++) {

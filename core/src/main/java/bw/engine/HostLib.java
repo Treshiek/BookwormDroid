@@ -60,7 +60,16 @@ public final class HostLib {
         LuaTable sexy = new LuaTable();
         reg(sexy, "GetFilesInDirectory", (v, a) -> getFilesInDirectory(LuaVM.tostr(a.length > 0 ? a[0] : "*")));
         reg(sexy, "StrLess", (v, a) -> new Object[]{LuaVM.tostr(a[0]).compareToIgnoreCase(LuaVM.tostr(a[1])) < 0});
-        reg(sexy, "NextRand", (v, a) -> new Object[]{java.util.concurrent.ThreadLocalRandom.current().nextDouble()});
+        // the original binding is an integer RNG: scripts do `pool[NextRand() % #pool]`, which needs an
+        // integer key. Float results index nothing and quietly yield nil.
+        reg(sexy, "NextRand", (v, a) -> new Object[]{java.util.concurrent.ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE)});
+        // {xOff, yOff, width, height} of the opaque part of an image (chapter hit areas, map checks)
+        reg(sexy, "GetOffsetRectFromImage", (v, a) -> {
+            ImageRes im = ImageRes.of(a.length > 0 ? a[0] : null);
+            if (im == null) return new Object[]{0, 0, 0, 0};
+            int[] r = im.offsetRect();
+            return new Object[]{r[0], r[1], r[2], r[3]};
+        });
         reg(sexy, "NumToCommaStr", (v, a) -> new Object[]{String.format("%,d", (long) ((Number) LuaVM.toNumber(a[0])).doubleValue())});
         reg(sexy, "PrintWarning", (v, a) -> new Object[0]);
         for (String s : new String[]{"DebugMsgBox", "DoHandCursor", "DoPointerCursor", "SetMouseVisible",
@@ -112,6 +121,10 @@ public final class HostLib {
             }
             return new Object[0];
         });
+
+        // ids of the book screen's built-in buttons. The C++ screen published these as globals and
+        // created the widgets; the Lua side addresses them by id (self[ButtonId_Continue]).
+        for (String id : new String[]{"ButtonId_Back", "ButtonId_Options", "ButtonId_Continue"}) g.put(id, id);
 
         g.put("Rand", (LuaFunction) (v, a) -> new Object[]{java.util.concurrent.ThreadLocalRandom.current().nextInt()});
         g.put("IntUpdateLexWB", (LuaFunction) (v, a) -> new Object[0]);
