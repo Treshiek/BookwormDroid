@@ -25,6 +25,8 @@ public final class FontRes implements LuaObject {
     private final int[][] rects;
     private final int[][] offsets;
     public int ascent, height;
+    /** advance for characters the atlas does not carry a glyph for (the space is one of them) */
+    public int spaceWidth;
 
     private FontRes(String name, ImageRes image, char[] chars, int[] widths, int[][] rects, int[][] offsets) {
         this.name = name;
@@ -86,9 +88,21 @@ public final class FontRes implements LuaObject {
             if (rects[i] == null) rects[i] = new int[]{0, 0, widths[i], 1};
             if (offs[i] == null) offs[i] = new int[]{0, 0};
         }
+        int spaceWidth = 0;
+        for (String line : lines) {
+            String t = line.trim();
+            // LayerSetCharWidths Main (' ') (5);  -- the atlas carries no glyph for a space
+            if (t.startsWith("LayerSetCharWidths")) {
+                java.util.regex.Matcher m = java.util.regex.Pattern
+                        .compile("\\(\\s*'(.)'\\s*\\)\\s*\\(\\s*(-?\\d+)").matcher(t);
+                if (m.find() && m.group(1).charAt(0) == ' ') spaceWidth = Integer.parseInt(m.group(2));
+            }
+        }
         char[] c = new char[cs.size()];
         for (int i = 0; i < c.length; i++) c[i] = cs.get(i);
-        return new FontRes(name, image, c, widths, rects, offs);
+        FontRes f = new FontRes(name, image, c, widths, rects, offs);
+        f.spaceWidth = spaceWidth;
+        return f;
     }
 
     /** splits "a, b, (1, 2), c" at top-level commas */
@@ -136,7 +150,7 @@ public final class FontRes implements LuaObject {
         int w = 0;
         for (int i = 0; i < s.length(); i++) {
             int g = indexOf(s.charAt(i));
-            w += g < 0 ? 0 : widths[g];
+            w += g < 0 ? spaceWidth : widths[g];
         }
         return w;
     }
@@ -146,7 +160,7 @@ public final class FontRes implements LuaObject {
         int cx = x;
         for (int i = 0; i < s.length(); i++) {
             int gi = indexOf(s.charAt(i));
-            if (gi < 0) continue;
+            if (gi < 0) { cx += spaceWidth; continue; }
             int[] r = rects[gi];
             gfx.drawCelRaw(image, r, cx + offsets[gi][0], y + offsets[gi][1]);
             cx += widths[gi];
@@ -158,7 +172,8 @@ public final class FontRes implements LuaObject {
         int x = a.length > 1 ? (int) LuaVM.toNumber(a[1]).doubleValue() : 0;
         int y = a.length > 2 ? (int) LuaVM.toNumber(a[2]).doubleValue() : 0;
         int wrap = a.length > 3 && LuaVM.toNumber(a[3]) != null ? (int) LuaVM.toNumber(a[3]).doubleValue() : 0;
-        int lineH = height + (a.length > 4 && LuaVM.toNumber(a[4]) != null ? (int) LuaVM.toNumber(a[4]).doubleValue() : 0);
+        // WriteWordWrapped(text, x, y, width, maxHeight, lineSpacing[, flags])
+        int lineH = height + (a.length > 5 && LuaVM.toNumber(a[5]) != null ? (int) LuaVM.toNumber(a[5]).doubleValue() : 0);
         for (String line : wrapLines(s, wrap)) {
             draw(gfx, vm, line, x, y);
             y += lineH;
@@ -168,7 +183,7 @@ public final class FontRes implements LuaObject {
     public int wrappedHeight(LuaVM vm, Object[] a) {
         String s = LuaVM.tostr(a.length > 0 ? a[0] : "");
         int wrap = a.length > 1 && LuaVM.toNumber(a[1]) != null ? (int) LuaVM.toNumber(a[1]).doubleValue() : 0;
-        int lineH = height + (a.length > 2 && LuaVM.toNumber(a[2]) != null ? (int) LuaVM.toNumber(a[2]).doubleValue() : 0);
+        int lineH = height + (a.length > 3 && LuaVM.toNumber(a[3]) != null ? (int) LuaVM.toNumber(a[3]).doubleValue() : 0);
         return wrapLines(s, wrap).size() * lineH;
     }
 

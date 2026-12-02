@@ -177,10 +177,13 @@ public final class Gfx implements LuaObject {
         }
     }
 
-    /** draws one source rectangle of an image with the current state (used by the font renderer) */
+    /**
+     * Draws one glyph: the font atlas is a coverage mask, so the glyph takes the colour the scripts
+     * set with SetColor() and the graphics alpha.
+     */
     void drawCelRaw(ImageRes im, int[] r, int dx, int dy) {
         im.ensure();
-        target.blit(im.px, im.w, im.h, r[0], r[1], r[2], r[3], x(dx), y(dy), drawMode, colorize, cr, cg, cb, alphaOf(im));
+        target.blit(im.px, im.w, im.h, r[0], r[1], r[2], r[3], x(dx), y(dy), drawMode, true, cr, cg, cb, ca);
     }
 
     private void drawImage(ImageRes im, int cel, int dx, int dy) {

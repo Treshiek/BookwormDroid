@@ -8,8 +8,14 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * The C++ side of a widget: position, size, visibility and the button services the scripts use.
- * Lua widgets link to one of these with SetLinkedObject() and then call through to it.
+ * The C++ side of a widget: position, size, visibility, its state machine and the button services
+ * the scripts use. Lua widgets link to one of these with SetLinkedObject() and then call through to
+ * it.
+ *
+ * <p>Buttons are child widgets of the screen. The scripts lay them out (PositionButton), enable and
+ * show them (SetButtonState) and query their resting position (GetButtonX/Y), but they never draw
+ * them: the host draws its children after the Lua draw hook returns, exactly like the original
+ * widget.
  */
 public final class Widget implements LuaObject {
     public final int id;
@@ -17,7 +23,34 @@ public final class Widget implements LuaObject {
     public boolean visible = true, disabled, down, over, checked;
     public Object luaObject;
 
+    /** the Widget::State value the screen's scripts read with GetState() and drive with SetState() */
+    public int state;
+
+    /** child buttons, keyed by the enum handle the scripts pass (ButtonId_*) */
+    public final Map<Object, Button> buttons = new LinkedHashMap<>();
+    private Resources resources;
+
     private final Map<String, Object> props = new LinkedHashMap<>();
+
+    /** a child button: its art, its layout and its enabled/visible/hover/down state */
+    public static final class Button {
+        public final Object id;
+        /** the field name the screen exposes the handle under (self["ButtonId_Continue"]) */
+        public final String name;
+        public final String image;
+        public int x, y, w, h;
+        public boolean enabled = true, visible = true, down, over;
+
+        Button(Object id, String name, String image, int x, int y, int w, int h) {
+            this.id = id;
+            this.name = name;
+            this.image = image;
+            this.x = x;
+            this.y = y;
+            this.w = w;
+            this.h = h;
+        }
+    }
 
     public Widget(int id) {
         this.id = id;
@@ -31,20 +64,105 @@ public final class Widget implements LuaObject {
         this.h = h;
     }
 
+    /** the art the child buttons are painted from (set by the screen that creates them) */
+    public void setResources(Resources resources) {
+        this.resources = resources;
+    }
+
+    public Button addButton(Object id, String name, String image, int x, int y, int w, int h) {
+        Button b = new Button(id, name, image, x, y, w, h);
+        buttons.put(id, b);
+        return b;
+    }
+
+    /** exposes the child button handles on a linked Lua widget object (self["ButtonId_Continue"]) */
+    public void publishTo(bw.lua.LuaTable lua) {
+        for (Button b : buttons.values()) lua.put(b.name, b.id);
+    }
+
+    /**
+     * Draws the child buttons. The Lua draw hook has already painted the screen, so this runs after
+     * it, at full alpha, the way the native widget draws its children.
+     */
+    public void draw(Gfx g) {
+        Surface s = g.target();
+        for (Button b : buttons.values()) {
+            if (!b.visible) continue;
+            if (resources == null) continue;
+            ImageRes im = resources.image(b.image);
+            if (im == null) continue;
+            im.ensure();
+            if (im.w == 0) continue;
+            int cel = b.down ? 2 : b.over ? 1 : 0;
+            if (!b.enabled) cel = im.numCels() > 3 ? 3 : 0;
+            int[] r = im.celRect(cel);
+            s.blit(im.px, im.w, im.h, r[0], r[1], r[2], r[3], b.x, b.y,
+                    Surface.MODE_NORMAL, false, 255, 255, 255, 255);
+        }
+    }
+
+    /** the button for an enum handle, tolerating a Lua number in any representation */
+    private Button button(Object[] a) {
+        if (a.length == 0) return null;
+        Button b = buttons.get(a[0]);
+        if (b != null) return b;
+        Number n = LuaVM.toNumber(a[0]);
+        return n == null ? null : buttons.get(n.intValue());
+    }
+
     @Override
     public Object index(Object key) {
         if (!(key instanceof String)) return null;
-        final String m = (String) key;
+        LuaFunction fn = method((String) key);
+        // the scripts call host methods with ':' like their own, so the object arrives first
+        return (LuaFunction) (vm, a) -> fn.call(vm, a.length > 0 && a[0] == this
+                ? java.util.Arrays.copyOfRange(a, 1, a.length) : a);
+    }
+
+    private LuaFunction method(String m) {
         switch (m) {
             case "RegisterObject": return (LuaFunction) (vm, a) -> {
                 if (a.length > 0) luaObject = a[0];
+                if (luaObject instanceof bw.lua.LuaTable) publishTo((bw.lua.LuaTable) luaObject);
                 return NO;
             };
             case "GetId": case "GetID": return (LuaFunction) (vm, a) -> new Object[]{id};
-            case "GetButtonX": case "GetX": case "GetAbsPos": return (LuaFunction) (vm, a) -> new Object[]{x};
-            case "GetButtonY": case "GetY": return (LuaFunction) (vm, a) -> new Object[]{y};
-            case "GetButtonH": case "GetHeight": return (LuaFunction) (vm, a) -> new Object[]{h};
-            case "GetButtonW": case "GetWidth": return (LuaFunction) (vm, a) -> new Object[]{w};
+            // a Lua widget asks its native object for the widget it wraps (DProps.WidgetCreated)
+            case "GetWidget": return (LuaFunction) (vm, a) -> new Object[]{this};
+            case "GetButtonX": case "GetX": case "GetAbsPos": return (LuaFunction) (vm, a) -> {
+                Button b = button(a);
+                return new Object[]{b == null ? x : b.x};
+            };
+            case "GetButtonY": case "GetY": return (LuaFunction) (vm, a) -> {
+                Button b = button(a);
+                return new Object[]{b == null ? y : b.y};
+            };
+            case "GetButtonH": case "GetHeight": return (LuaFunction) (vm, a) -> {
+                Button b = button(a);
+                return new Object[]{b == null ? h : b.h};
+            };
+            case "GetButtonW": case "GetWidth": return (LuaFunction) (vm, a) -> {
+                Button b = button(a);
+                return new Object[]{b == null ? w : b.w};
+            };
+            case "PositionButton": return (LuaFunction) (vm, a) -> {
+                Button b = button(a);
+                if (b != null) {
+                    Number nx = a.length > 1 ? LuaVM.toNumber(a[1]) : null;
+                    Number ny = a.length > 2 ? LuaVM.toNumber(a[2]) : null;
+                    if (nx != null) b.x = (int) Math.round(nx.doubleValue());
+                    if (ny != null) b.y = (int) Math.round(ny.doubleValue());
+                }
+                return NO;
+            };
+            case "SetButtonState": return (LuaFunction) (vm, a) -> {
+                Button b = button(a);
+                if (b != null) {
+                    b.enabled = a.length > 1 && LuaVM.truthy(a[1]);
+                    b.visible = a.length > 2 && LuaVM.truthy(a[2]);
+                }
+                return NO;
+            };
             case "SetXY": return (LuaFunction) (vm, a) -> { x = n(a, 0, x); y = n(a, 1, y); return NO; };
             case "SetX": return (LuaFunction) (vm, a) -> { x = n(a, 0, x); return NO; };
             case "SetY": return (LuaFunction) (vm, a) -> { y = n(a, 0, y); return NO; };
@@ -55,14 +173,21 @@ public final class Widget implements LuaObject {
             case "IsDisabled": return (LuaFunction) (vm, a) -> new Object[]{disabled};
             case "GetIsDown": return (LuaFunction) (vm, a) -> new Object[]{down};
             case "GetIsOver": return (LuaFunction) (vm, a) -> new Object[]{over};
-            case "SetButtonState": return (LuaFunction) (vm, a) -> { down = LuaVM.truthy(a.length > 0 ? a[0] : null); return NO; };
             case "SetChecked": return (LuaFunction) (vm, a) -> { checked = LuaVM.truthy(a.length > 0 ? a[0] : null); return NO; };
             case "GetChecked": return (LuaFunction) (vm, a) -> new Object[]{checked};
             case "GetParent": return (LuaFunction) (vm, a) -> new Object[0];
-            case "GetState": return (LuaFunction) (vm, a) -> new Object[]{props.get("state")};
-            case "SetState": return (LuaFunction) (vm, a) -> { props.put("state", a.length > 0 ? a[0] : null); return NO; };
+            case "GetState": return (LuaFunction) (vm, a) -> new Object[]{state};
+            case "SetState": return (LuaFunction) (vm, a) -> { state = n(a, 0, state); return NO; };
+            case "Draw": return (LuaFunction) (vm, a) -> {
+                Object g = a.length > 0 ? a[0] : null;
+                if (g instanceof Gfx) draw((Gfx) g);
+                else if (g instanceof bw.lua.LuaTable && ((bw.lua.LuaTable) g).fallback instanceof Gfx)
+                    draw((Gfx) ((bw.lua.LuaTable) g).fallback);
+                return NO;
+            };
+            case "DrawOverlay": return (LuaFunction) (vm, a) -> NO;
             case "SetText": case "SetLabel": case "SetShortText": case "EditWidgetText":
-            case "SetDisabled2": case "SetCallback": case "SetLayoutFile": case "PositionButton":
+            case "SetDisabled2": case "SetCallback": case "SetLayoutFile":
             case "MarkDirty": case "Resize": case "AddWidget": case "RemoveWidget": case "SafeDeleteWidget":
             case "SetFocus": case "WantsFocus": case "BlockMouseEvents": case "SetDrawPriority":
             case "SetPriority": case "SetHotSpot": case "SetVisible2": case "Enable": case "Disable":
@@ -83,5 +208,10 @@ public final class Widget implements LuaObject {
     private static final Object[] NO = new Object[0];
 
     @Override
-    public String toString() { return "widget#" + id; }
+    public String toString() {
+        StringBuilder sb = new StringBuilder();
+        for (Button b : buttons.values())
+            sb.append(' ').append(b.image).append('@').append(b.x).append(',').append(b.y);
+        return "widget#" + id + " state=" + state + sb;
+    }
 }

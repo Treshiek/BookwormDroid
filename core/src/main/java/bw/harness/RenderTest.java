@@ -1,9 +1,11 @@
 package bw.harness;
 
 import bw.engine.App;
+import bw.engine.BookScreen;
 import bw.engine.Gfx;
 import bw.engine.Resources;
 import bw.engine.Surface;
+import bw.engine.Widget;
 import bw.lua.LuaError;
 import bw.lua.LuaFunction;
 import bw.lua.LuaTable;
@@ -26,8 +28,6 @@ import java.util.Map;
  * <pre>java -cp out bw.harness.RenderTest main.pak out.png</pre>
  */
 public final class RenderTest {
-    private static final boolean TRACE = System.getenv("BW_TRACE") != null;
-
     public static void main(String[] args) throws Exception {
         Path pak = Paths.get(args.length > 0 ? args[0] : "main.pak");
         File out = new File(args.length > 1 ? args[1] : "chapter_select.png");
@@ -62,50 +62,21 @@ public final class RenderTest {
         step("LoadInitialResources", () -> call(vm, main, "LoadInitialResources"));
 
         // ---- Book 1 chapter select
-        // The C++ side builds linked screens as ctor(cobj) with the class metatable, which is what
-        // RegisterLinkedConstructor() registers for BookManager.
-        if (System.getenv("BW_SELFTEST") != null) {
-            System.out.println("selftest: " + eval(vm, "local i = 0 while i < 3 do i = i + 1 end return i"));
-            System.out.println("selftest2: " + eval(vm, "local t = {} t[0] = 'a' t[1] = 'b' local s = '' for k,v in t do s = s .. k .. v end return s .. ' n=' .. #t"));
-            System.out.println("selftest3: " + eval(vm, "local t = {'x','y'} local n = 0 for i = 0, 1 do n = n + 1 end return n .. ' ' .. table.concat(t, ',', 0, 1)"));
-            System.out.println("selftest4: " + eval(vm, "local a = nil if a == nil then return 'nil-eq-ok' end return 'nil-eq-broken'"));
-        }
-        // the book screen's built-in buttons: the C++ screen published them as globals (and as members
-        // of the manager); BookManager:Setup/C:InitComponentCoords key the component table by them.
-        Map<String, bw.engine.Widget> buttons = new LinkedHashMap<>();
-        int bi = 0;
-        for (String id : new String[]{"ButtonId_Continue", "ButtonId_Options", "ButtonId_Back"}) {
-            bw.engine.Widget button = new bw.engine.Widget(id.hashCode(), 560 + bi * 80, 540, 70, 50);
-            buttons.put(id, button);
-            vm.globals.put(id, button);
-            bi++;
-        }
+        // The C++ side builds the screen widget with its buttons and hands it to the linked
+        // constructor; BookManager.NewCObject(cobj) runs BookManager:Init(cobj) against it.
+        Widget cobj = BookScreen.create(vm, app);
+        vm.globals.put("gBookManagerCObj", cobj);
         Object bookManager = null;
         try {
-            // BookManager:Init builds the instance (LuaWidget:new + setprot) and returns it
-            bookManager = eval(vm, "return BookManager:Init(gCApp)");
+            bookManager = eval(vm, "return BookManager.NewCObject(gBookManagerCObj)");
         } catch (LuaError e) {
             System.out.println("BookManager construction failed -> " + e.getMessage());
         }
-        if (bookManager instanceof LuaTable)
-            for (Map.Entry<String, bw.engine.Widget> e : buttons.entrySet())
-                ((LuaTable) bookManager).put(e.getKey(), e.getValue());
-        if (bookManager != null) {
-            try {
-
-            } catch (LuaError e) { System.out.println("probe failed -> " + e.getMessage()); }
-            if (bookManager instanceof LuaTable) {
-                LuaTable bt = (LuaTable) bookManager;
-                // BookManager:Init builds a fresh object with LuaWidget:new and links it to the class; make sure
-                // the instance really inherits BookManager so the whole manager API is reachable.
-                if (bt.meta == null) bt.meta = new LuaTable();
-                bt.meta.put("__index", eval(vm, "return BookManager"));
-                if (System.getenv("BW_DEBUG") != null)
-                    System.out.println("BookManager instance keys: " + bt.keys());
-            }
-        }
         if (bookManager != null) {
             final Object bm = bookManager;
+            // the native widget publishes its child handles on the Lua object it is linked to; the
+            // scripts read them as self["ButtonId_Continue"] and key their layout table by them
+            if (bm instanceof LuaTable) cobj.publishTo((LuaTable) bm);
             vm.globals.put("gBookManager", bm);
             // Setup is the real entry point: it loads the book scripts and builds the component
             // coordinate table the book screen is laid out from.
@@ -113,17 +84,14 @@ public final class RenderTest {
             // SelectBookNumber(bookNum, bLoadResources): the second argument is what makes the book load
             // its chapter-select screen resources (Book:LoadChapterSelScreenResources).
             step("SelectBookNumber(1, true)", () -> call(vm, bm, "SelectBookNumber", 1, Boolean.TRUE));
-            step("InitComponentCoords", () -> call(vm, bm, "InitComponentCoords"));
-            if (System.getenv("BW_DEBUG") != null) {
-                Object cc = vm.index(bm, "mComponentCoords");
-                System.out.println("self.mComponentCoords = " + cc
-                        + (cc instanceof LuaTable ? " size=" + ((LuaTable) cc).size() + " keys=" + ((LuaTable) cc).keys() : ""));
-                System.out.println("global mComponentCoords = " + vm.globals.get("mComponentCoords"));
-                System.out.println("self.mSelectedBook = " + vm.index(bm, "mSelectedBook"));
-                System.out.println("global mSelectedBook = " + vm.globals.get("mSelectedBook"));
-            }
+
+            // BookManager:Update drives the screen through State_MapSlideIn to State_Normal; the resting
+            // layout is the one LoadBookScripts built, so put the widget in its resting state and draw.
+            call(vm, cobj, "SetState", intGlobal(vm, "State_Normal", 0));
             // the chapter-select screen is drawn by the selected book through BookManager:Draw
             step("Draw", () -> call(vm, bm, "Draw", g));
+            // the native widget paints its child buttons after the Lua draw hook returns
+            cobj.draw(g);
         }
 
         write(out, screen);
@@ -181,6 +149,4 @@ public final class RenderTest {
         bi.setRGB(0, 0, s.w, s.h, s.px, 0, s.w);
         ImageIO.write(bi, "png", out);
     }
-
-    static { /* keep unused-import warnings away on older javac */ }
 }

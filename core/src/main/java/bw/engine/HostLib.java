@@ -113,18 +113,23 @@ public final class HostLib {
         // SetLinkedObject(theCObj, self) (see LuaWidget:Init), so take whichever argument is the Lua table.
         g.put("SetLinkedObject", (LuaFunction) (v, a) -> {
             if (a.length >= 2) {
-                if (a[0] instanceof LuaTable) {
-                    ((LuaTable) a[0]).put("mCObj", a[1]);
-                } else if (a[1] instanceof LuaTable) {
-                    ((LuaTable) a[1]).put("mCObj", a[0]);
+                LuaTable lua = a[0] instanceof LuaTable ? (LuaTable) a[0]
+                        : a[1] instanceof LuaTable ? (LuaTable) a[1] : null;
+                Object obj = lua == a[0] ? a[1] : a[0];
+                if (lua != null) {
+                    lua.put("mCObj", obj);
+                    // linking a screen widget also exposes its child buttons on the Lua object, which
+                    // is how the scripts read them (self["ButtonId_Continue"])
+                    if (obj instanceof Widget) ((Widget) obj).publishTo(lua);
                 }
             }
             return new Object[0];
         });
 
-        // ids of the book screen's built-in buttons. The C++ screen published these as globals and
-        // created the widgets; the Lua side addresses them by id (self[ButtonId_Continue]).
-        for (String id : new String[]{"ButtonId_Back", "ButtonId_Options", "ButtonId_Continue"}) g.put(id, id);
+        // the widget state machine values (BookManager/Book/TreasureScreen compare GetState() against
+        // these and drive transitions with them). The enum lives in the C++, not in the scripts.
+        String[] states = {"Normal", "BookSlideIn", "BookSlideOut", "MapSlideIn", "MapSlideOut"};
+        for (int i = 0; i < states.length; i++) g.put("State_" + states[i], i);
 
         g.put("Rand", (LuaFunction) (v, a) -> new Object[]{java.util.concurrent.ThreadLocalRandom.current().nextInt()});
         g.put("IntUpdateLexWB", (LuaFunction) (v, a) -> new Object[0]);

@@ -51,9 +51,11 @@ public final class ImageRes implements LuaObject {
         this.loader = null;
     }
 
-    public int celW() { return cols <= 1 ? w : w / cols; }
-    public int celH() { return rows <= 1 ? h : h / rows; }
-    public int numCels() { return cols * rows; }
+    // the layout scripts call these while building the screen, before anything has drawn the image,
+    // so the cel size must pull the bitmap in first (otherwise every coordinate is computed from 0)
+    public int celW() { ensure(); return cols <= 1 ? w : w / cols; }
+    public int celH() { ensure(); return rows <= 1 ? h : h / rows; }
+    public int numCels() { ensure(); return cols * rows; }
 
     /** {x, y, w, h} of a cel, clamped to the image. */
     public int[] celRect(int cel) {

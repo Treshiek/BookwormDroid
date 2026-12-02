@@ -73,8 +73,8 @@ public final class Resources {
             if (at.containsKey("cols")) {
                 try { cols = Integer.parseInt(at.get("cols").trim()); } catch (NumberFormatException ignored) { }
             }
-            String p = at.getOrDefault("path", id);
-            if (!path.isEmpty()) p = path + "/" + p;
+            String p = at.getOrDefault("path", id).replace('\\', '/');
+            if (!path.isEmpty()) p = path.replace('\\', '/') + "/" + p;
             switch (name) {
                 case "Image": images.put(full, new Entry(full, p, cols)); break;
                 case "Font": fonts.put(full, new Entry(full, p, 1)); break;
@@ -127,6 +127,15 @@ public final class Resources {
         return null;
     }
 
+    /** turns a font atlas mask (white glyphs on black) into white pixels with coverage alpha */
+    private static void toAlphaMask(Decoder.Image img) {
+        for (int i = 0; i < img.px.length; i++) {
+            int p = img.px[i];
+            int lum = (((p >> 16) & 0xFF) * 30 + ((p >> 8) & 0xFF) * 59 + (p & 0xFF) * 11) / 100;
+            img.px[i] = (lum << 24) | 0x00FFFFFF;
+        }
+    }
+
     private static void applyMask(Decoder.Image img, Decoder.Image mask) {
         for (int i = 0; i < img.px.length; i++) {
             int m = mask.px[i];
@@ -158,7 +167,19 @@ public final class Resources {
             byte[] txt = file(e.path);
             if (txt != null) {
                 String base = e.path.endsWith(".txt") ? e.path.substring(0, e.path.length() - 4) : e.path;
-                ImageRes img = new ImageRes(name + "_image", 1, () -> loadPixels(base));
+                // the Humanst fonts ship only as "_<name>.png" (the glyph atlas with its own alpha);
+                // the Cooper fonts ship as name.gif plus name_.gif, which loadPixels merges
+                int slash = base.lastIndexOf('/');
+                String underscored = base.substring(0, slash + 1) + "_" + base.substring(slash + 1);
+                ImageRes img = new ImageRes(name + "_image", 1, () -> {
+                    Decoder.Image im = loadPixels(base);
+                    if (im != null) return im;
+                    // that atlas is a white-on-black mask: the coverage is its luminance, and the
+                    // glyph takes the colour the scripts set with SetColor()
+                    Decoder.Image mask = loadPixels(underscored);
+                    if (mask != null) toAlphaMask(mask);
+                    return mask;
+                });
                 img.ensure();
                 f = FontRes.parse(name, new String(txt, java.nio.charset.StandardCharsets.ISO_8859_1), img);
             }
