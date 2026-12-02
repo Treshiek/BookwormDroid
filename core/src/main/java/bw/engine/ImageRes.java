@@ -121,7 +121,16 @@ public final class ImageRes implements LuaObject {
                 int[] r = celRect(i(a, 0, 0));
                 return new Object[]{r[0], r[1], r[2], r[3]};
             };
-            case "SetCel": case "SetNumCols": return (LuaFunction) (vm, a) -> new Object[0];
+            case "SetCel": return (LuaFunction) (vm, a) -> new Object[0];
+            // the status icons arrive as one strip; the battle lays them out in 21 columns
+            case "SetNumCols": return (LuaFunction) (vm, a) -> {
+                cols = Math.max(1, i(a, 0, cols));
+                return new Object[0];
+            };
+            case "SetNumRows": return (LuaFunction) (vm, a) -> {
+                rows = Math.max(1, i(a, 0, rows));
+                return new Object[0];
+            };
             default: return null;
         }
     }

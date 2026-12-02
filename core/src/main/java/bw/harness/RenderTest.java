@@ -1,6 +1,7 @@
 package bw.harness;
 
 import bw.engine.App;
+import bw.engine.BattleScreen;
 import bw.engine.BookScreen;
 import bw.engine.GameLoop;
 import bw.engine.Gfx;
@@ -43,7 +44,10 @@ public final class RenderTest {
         LuaVM vm = new LuaVM();
         Map<String, Integer> missing = new LinkedHashMap<>();
         vm.missingGlobalHook = n -> missing.merge(n, 1, Integer::sum);
-        StdLib.open(vm, n -> Boot.resolve(files, n));
+        StdLib.open(vm, n -> {
+            if (System.getenv("BW_LOADLOG") != null) System.out.println("[load] " + n);
+            return Boot.resolve(files, n);
+        });
         HostLib host = new HostLib(new ArrayList<>(files.keySet()), profileFile);
         host.install(vm);
 
@@ -63,6 +67,7 @@ public final class RenderTest {
         App app = new App(resources, surface);
         Gfx g = app.gfx;
         vm.globals.put("gCApp", app);
+        if (bw.engine.Pam.Anims.INSTANCE != null) bw.engine.Pam.Anims.INSTANCE.bind(vm);
         vm.globals.put("gApp", app);
 
         step("LoadInitialResources", () -> call(vm, main, "LoadInitialResources"));
@@ -80,6 +85,16 @@ public final class RenderTest {
 
         LuaTable book = selectedBook(vm, bm);
         LiveScreen live = new LiveScreen(vm, bm, cobj, g, surface);
+
+        // the app's hand-off from the chapter screen to the battle: the map's widget goes away and
+        // the frame loop drives the battle engine the scripts build
+        BattleScreen[] battle = new BattleScreen[1];
+        app.screenHost = () -> {
+            app.removeWidget(cobj.id);
+            battle[0] = new BattleScreen(vm, app);
+            live.delegate = battle[0];
+            System.out.println("DoCSToGameTransition -> battle screen, engine=" + battle[0].engine());
+        };
 
         // BookManager:Update only ever enters the chapter map from State_MapSlideIn: that branch slides
         // the components in, fades the screen from 0 to 255 and then settles on State_Normal. It is the
@@ -119,9 +134,29 @@ public final class RenderTest {
         live.mouseDown(cx, cy);
         loop.runFor(100);
         live.mouseUp(cx, cy);
-        loop.runFor(3000);
+        loop.runFor(800);
         capture(surface, new File(outDir, tag + "map-click.png"));
         System.out.println("click (" + loop.updates() + " updates): " + describe(vm, bm, book, cobj, host));
+
+        // ---- the Enter! button: the widget runs BookManager:ContinueButtonPressed, the Lex warp
+        // plays, the book starts the chapter and the app hands over to the battle screen
+        Widget.Button enter = cobj.buttons.values().stream()
+                .filter(b -> "ButtonId_Continue".equals(b.name)).findFirst().orElse(null);
+        if (enter != null) {
+            int ex = enter.x + enter.w / 2, ey = enter.y + enter.h / 2;
+            System.out.println("clicking Enter! at " + ex + "," + ey);
+            live.mouseMove(ex, ey);
+            loop.runFor(100);
+            live.mouseDown(ex, ey);
+            loop.runFor(100);
+            live.mouseUp(ex, ey);
+        }
+        loop.runFor(1500);
+        capture(surface, new File(outDir, tag + "battle-a.png"));
+        System.out.println("battle frame A (" + loop.updates() + " updates): " + battleState(vm, battle));
+        loop.runFor(1200);
+        capture(surface, new File(outDir, tag + "battle-b.png"));
+        System.out.println("battle frame B (" + loop.updates() + " updates): " + battleState(vm, battle));
 
         System.out.println("blits: " + Surface.blitCalls);
         System.out.println("images decoded: " + resources.decodedImages + "  failed: " + resources.decodeFailures);
@@ -139,6 +174,8 @@ public final class RenderTest {
         private final Gfx g;
         private final Surface surface;
         private int mouseX, mouseY;
+        /** once the app hands over to the battle this is the screen the loop drives */
+        GameLoop.Screen delegate;
 
         LiveScreen(LuaVM vm, Object bm, Widget cobj, Gfx g, Surface surface) {
             this.vm = vm;
@@ -150,11 +187,13 @@ public final class RenderTest {
 
         @Override
         public void update() {
+            if (delegate != null) { delegate.update(); return; }
             call(vm, bm, "Update");
         }
 
         @Override
         public void draw() {
+            if (delegate != null) { delegate.draw(); return; }
             Arrays.fill(surface.px, 0xFF000000);
             call(vm, bm, "Draw", g);
             // the native widget paints its children after the Lua draw hook returns
@@ -231,6 +270,26 @@ public final class RenderTest {
             }
         }
         return best;
+    }
+
+    /** what the battle engine is doing: its widget state and whether it got a stage/board up */
+    private static String battleState(LuaVM vm, BattleScreen[] battle) {
+        if (battle[0] == null) return "no battle screen (transition never ran)";
+        Object e = battle[0].engine();
+        StringBuilder sb = new StringBuilder();
+        sb.append("widgetState=").append(battle[0].widget().state);
+        sb.append(" rounds=").append(num(vm.globals.get("mRounds")));
+        sb.append(" stage=").append(num(vm.globals.get("mStageNum")));
+        sb.append(" book=").append(num(vm.globals.get("mBookNum")));
+        sb.append(" enemies=").append(num(vm.globals.get("mEnemyPtr")));
+        Object arena = vm.globals.get("mArena");
+        if (arena instanceof LuaTable) {
+            sb.append(" arena=").append(vm.index(arena, "mName"));
+            sb.append(" grid=").append(vm.index(arena, "mGridW")).append('x').append(vm.index(arena, "mGridH"));
+        }
+        Object cursor = vm.globals.get("mPlayerPtr");
+        if (cursor instanceof LuaTable) sb.append(" player=").append(vm.index(cursor, "mName"));
+        return sb.toString();
     }
 
     private static String describe(LuaVM vm, Object bm, LuaTable book, Widget cobj, HostLib host) {

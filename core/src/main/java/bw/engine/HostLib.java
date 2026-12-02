@@ -60,6 +60,88 @@ public final class HostLib {
         });
     }
 
+    /**
+     * sexy.*PopAnim: the native animator the scripts address by id. The Lua PAMAnimator hands out
+     * the ids; every call here is the animation slot with that id.
+     */
+    private static void installPopAnim(LuaTable sexy) {
+        reg(sexy, "LoadPAMFile", (vm, a) -> {
+            Pam.Anims anims = Pam.Anims.INSTANCE;
+            if (anims != null) anims.loadFile(LuaVM.tostr(a.length > 0 ? a[0] : null),
+                    LuaVM.tostr(a.length > 1 ? a[1] : null), arg(a, 2, -1));
+            return new Object[0];
+        });
+        reg(sexy, "ClonePAM", (vm, a) -> {
+            Pam.Anims anims = Pam.Anims.INSTANCE;
+            if (anims != null) anims.clone_(arg(a, 0, -1), arg(a, 1, -1), LuaVM.tostr(a.length > 2 ? a[2] : null));
+            return new Object[0];
+        });
+        reg(sexy, "ResetPopAnim", (vm, a) -> {
+            Pam.Anims anims = Pam.Anims.INSTANCE;
+            if (anims != null) { Pam.Inst i = anims.get(arg(a, 0, -1)); if (i != null) i.reset(); }
+            return new Object[0];
+        });
+        reg(sexy, "PlayPopAnim", (vm, a) -> {
+            Pam.Anims anims = Pam.Anims.INSTANCE;
+            if (anims != null) anims.play(arg(a, 0, -1), LuaVM.tostr(a.length > 1 ? a[1] : null));
+            return new Object[0];
+        });
+        reg(sexy, "UpdatePopAnim", (vm, a) -> {
+            Pam.Anims anims = Pam.Anims.INSTANCE;
+            if (anims != null) anims.update(arg(a, 0, -1));
+            return new Object[0];
+        });
+        reg(sexy, "DrawPopAnim", (vm, a) -> {
+            Pam.Anims anims = Pam.Anims.INSTANCE;
+            if (anims != null)
+                anims.draw(arg(a, 1, -1), arg(a, 0, 0) + arg(a, 2, 0), arg(a, 3, 0));
+            return new Object[0];
+        });
+        reg(sexy, "SetPopAnimColor", (vm, a) -> {
+            Pam.Anims anims = Pam.Anims.INSTANCE;
+            Pam.Inst i = anims == null ? null : anims.get(arg(a, 0, -1));
+            if (i != null && a.length > 1) {
+                Object c = a[1];
+                if (c instanceof LuaTable) {
+                    LuaTable t = (LuaTable) c;
+                    i.color = new int[]{field(t, "r", 255), field(t, "g", 255), field(t, "b", 255), field(t, "a", 255)};
+                }
+            }
+            return new Object[0];
+        });
+        reg(sexy, "DeletePopAnim", (vm, a) -> {
+            Pam.Anims anims = Pam.Anims.INSTANCE;
+            if (anims != null) anims.delete(arg(a, 0, -1));
+            return new Object[0];
+        });
+        reg(sexy, "ChangePopAnimCallback", (vm, a) -> {
+            Pam.Anims anims = Pam.Anims.INSTANCE;
+            Pam.Inst i = anims == null ? null : anims.get(arg(a, 0, -1));
+            if (i != null) i.callback = LuaVM.tostr(a.length > 1 ? a[1] : null);
+            return new Object[0];
+        });
+        reg(sexy, "GetPopAnimFile", (vm, a) -> {
+            Pam.Anims anims = Pam.Anims.INSTANCE;
+            Pam.Inst i = anims == null ? null : anims.get(arg(a, 0, -1));
+            return new Object[]{i == null ? null : i.file};
+        });
+        reg(sexy, "GetPopAnimLabelFrame", (vm, a) -> {
+            Pam.Anims anims = Pam.Anims.INSTANCE;
+            Pam.Inst i = anims == null ? null : anims.get(arg(a, 0, -1));
+            return new Object[]{i == null ? -1 : i.labelFrame(LuaVM.tostr(a.length > 1 ? a[1] : null))};
+        });
+    }
+
+    private static int arg(Object[] a, int i, int def) {
+        if (i < a.length && a[i] instanceof Number) return ((Number) a[i]).intValue();
+        return def;
+    }
+
+    private static int field(LuaTable t, String key, int def) {
+        Object v = t.get(key);
+        return v instanceof Number ? ((Number) v).intValue() : def;
+    }
+
     public void install(LuaVM vm) {
         LuaTable g = vm.globals;
 
@@ -96,11 +178,10 @@ public final class HostLib {
         reg(sexy, "DoHandCursor", (v, a) -> { cursor = CURSOR_HAND; return new Object[0]; });
         reg(sexy, "DoPointerCursor", (v, a) -> { cursor = CURSOR_ARROW; return new Object[0]; });
         for (String s : new String[]{"DebugMsgBox", "SetMouseVisible",
-                "DoCurtainTransition", "DoZoom", "PlaySample", "StopSample", "PlaySong", "FadeOutSample",
-                "LoadPAMFile", "PlayPopAnim", "UpdatePopAnim", "DeletePopAnim", "SetPopAnimColor",
-                "ChangePopAnimCallback", "GetPopAnimFile", "GetPopAnimLabelFrame", "ResetPopAnim"}) {
+                "DoCurtainTransition", "DoZoom", "PlaySample", "StopSample", "PlaySong", "FadeOutSample"}) {
             stub(sexy, s, "sexy");
         }
+        installPopAnim(sexy);
         g.put("sexy", sexy);
 
         // ---- profile.* (save data; in-memory for now, later users/*.bwa on disk)

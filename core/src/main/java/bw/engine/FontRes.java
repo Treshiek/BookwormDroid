@@ -229,6 +229,12 @@ public final class FontRes implements LuaObject {
             case "GetHeight": return (LuaFunction) (vm, a) -> new Object[]{height};
             case "GetAscent": return (LuaFunction) (vm, a) -> new Object[]{ascent};
             case "GetWidth": return (LuaFunction) (vm, a) -> new Object[]{image.w};
+            // the scripts measure text straight off the font object as well as off a Graphics
+            case "StringWidth": return (LuaFunction) (vm, a) ->
+                    new Object[]{width(vm, a.length > 0 ? a[0] : null)};
+            case "GetStringWidth": return (LuaFunction) (vm, a) ->
+                    new Object[]{width(vm, a.length > 0 ? a[0] : null)};
+            case "GetCharWidth": return (LuaFunction) (vm, a) -> new Object[]{0};
             default: return null;
         }
     }

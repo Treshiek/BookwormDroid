@@ -28,6 +28,9 @@ public final class Widget implements LuaObject {
 
     /** child buttons, keyed by the enum handle the scripts pass (ButtonId_*) */
     public final Map<Object, Button> buttons = new LinkedHashMap<>();
+
+    /** the mini-game arrows the screen adds around the map's chapters (RemoveMGButtons drops them) */
+    private final java.util.List<Button> mgButtons = new java.util.ArrayList<>();
     private Resources resources;
 
     private final Map<String, Object> props = new LinkedHashMap<>();
@@ -105,6 +108,34 @@ public final class Widget implements LuaObject {
         return pressed;
     }
 
+    /** adds a mini-game arrow button; the book screen removes them all when it leaves the map */
+    public Button addMGButton(Object id, String name, String image, int x, int y, int w, int h) {
+        Button b = addButton(id, name, image, x, y, w, h);
+        mgButtons.add(b);
+        return b;
+    }
+
+    /** Widget::RemoveMGButtons: the child buttons that belong to the mini-game arrows go away */
+    public void removeMGButtons() {
+        for (Button b : mgButtons) buttons.remove(b.id);
+        mgButtons.clear();
+    }
+
+    public void disableMGButtons() {
+        for (Button b : mgButtons) b.enabled = false;
+    }
+
+    /** Widget::ButtonDepress: runs the action the screen wired to that button */
+    public void buttonDepress(LuaVM vm, Button b) {
+        String action = null;
+        if ("ButtonId_Continue".equals(b.name)) action = "ContinueButtonPressed";
+        else if ("ButtonId_Back".equals(b.name)) action = "ReturnToBookScreen";
+        else if ("ButtonId_Options".equals(b.name)) action = "OptionsButtonPressed";
+        if (action == null || !(luaObject instanceof bw.lua.LuaTable)) return;
+        Object fn = vm.index(luaObject, action);
+        if (fn instanceof LuaFunction) vm.call(fn, luaObject);
+    }
+
     /** the C++ screen greys out its Enter button while a chapter transition is running */
     public void disableContinueButton() {
         for (Button b : buttons.values())
@@ -166,6 +197,13 @@ public final class Widget implements LuaObject {
             // a Lua widget asks its native object for the widget it wraps (DProps.WidgetCreated)
             case "GetWidget": return (LuaFunction) (vm, a) -> new Object[]{this};
             case "DisableContinueButton": return (LuaFunction) (vm, a) -> { disableContinueButton(); return NO; };
+            case "ButtonDepress": return (LuaFunction) (vm, a) -> {
+                Button b = button(a);
+                if (b != null) buttonDepress(vm, b);
+                return NO;
+            };
+            case "RemoveMGButtons": return (LuaFunction) (vm, a) -> { removeMGButtons(); return NO; };
+            case "DisableMGButtons": return (LuaFunction) (vm, a) -> { disableMGButtons(); return NO; };
             case "EnableContinueButton": return (LuaFunction) (vm, a) -> {
                 for (Button b : buttons.values()) if ("ButtonId_Continue".equals(b.name)) b.enabled = true;
                 return NO;

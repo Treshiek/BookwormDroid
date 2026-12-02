@@ -108,6 +108,29 @@ public final class Resources {
         return img;
     }
 
+    /** an image by the file path the scripts pass instead of a resource id */
+    public ImageRes imageByPath(String path) {
+        String p = path.replace('\\', '/').toLowerCase();
+        if (p.startsWith("images/")) p = p.substring("images/".length());
+        String key = "!" + path;
+        ImageRes cached = imageCache.get(key);
+        if (cached != null) return cached;
+        for (Map.Entry<String, Entry> e : images.entrySet()) {
+            if (e.getValue().path.toLowerCase().equals(p)) {
+                ImageRes img = image(e.getKey());
+                imageCache.put(key, img);
+                return img;
+            }
+        }
+        return null;
+    }
+
+    /** keeps a derived copy of an image under its own name (grayscale variants) */
+    public ImageRes cacheVariant(String key, ImageRes img) {
+        imageCache.put(key, img);
+        return img;
+    }
+
     /** decodes path.ext plus its alpha mask path_<any ext>, if present */
     private Decoder.Image loadPixels(String path) {
         String[] exts = {".gif", ".png", ".jpg", ".jpeg", ".jp2"};

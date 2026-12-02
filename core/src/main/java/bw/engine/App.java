@@ -20,18 +20,47 @@ public final class App implements LuaObject {
     private final Map<Integer, Widget> widgets = new LinkedHashMap<>();
     private Object state;
 
+    /**
+     * The screen the app switches to when the chapter screen hands over to the game. The C++ app
+     * builds the battle screen here; the host installs the one it can drive (headless harness,
+     * desktop window, Android view).
+     */
+    public interface ScreenHost {
+        void enterBattle();
+    }
+
+    public ScreenHost screenHost;
+
     public App(Resources resources, Surface screen) {
         this.resources = resources;
         this.screen = screen;
         this.gfx = new Gfx(screen);
+        // the scripts' sexy.*PopAnim calls address these slots by animation id
+        Pam.Anims.INSTANCE = new Pam.Anims(resources, this.gfx, screen);
     }
 
     @Override
     public Object index(Object key) {
+        Object raw = rawIndex(key);
+        if (!(raw instanceof LuaFunction)) return raw;
+        LuaFunction fn = (LuaFunction) raw;
+        // the scripts call host methods with ':', so the app object arrives as the first argument
+        return (LuaFunction) (vm, a) -> fn.call(vm, a.length > 0 && a[0] == this
+                ? java.util.Arrays.copyOfRange(a, 1, a.length) : a);
+    }
+
+    private Object rawIndex(Object key) {
         if (!(key instanceof String)) return null;
         final String m = (String) key;
         switch (m) {
-            case "GetImage": return (LuaFunction) (vm, a) -> new Object[]{image(a.length > 0 ? LuaVM.tostr(a[0]) : null)};
+            case "GetImage": return (LuaFunction) (vm, a) -> {
+                String path = a.length > 0 ? LuaVM.tostr(a[0]) : null;
+                String variant = a.length > 1 ? LuaVM.tostr(a[1]) : null;
+                return new Object[]{image(path, variant)};
+            };
+            // grayscale copies (the status-icon strip spends most of its time greyed out)
+            case "MakeGrayscale": return (LuaFunction) (vm, a) -> new Object[]{grayscale(a.length > 0 ? a[0] : null)};
+            case "MakeTooltip": return (LuaFunction) (vm, a) -> new Object[]{new Tooltip()};
             case "GetFont": return (LuaFunction) (vm, a) -> new Object[]{font(a.length > 0 ? LuaVM.tostr(a[0]) : null)};
             case "GetGraphics": return (LuaFunction) (vm, a) -> new Object[]{gfx};
             case "GetWidget": return (LuaFunction) (vm, a) -> new Object[]{widget(num(a, 0))};
@@ -46,6 +75,11 @@ public final class App implements LuaObject {
             // hydra lockout is queued while the chapter screen is up
             case "DoingCurtainTransition": case "QueuedHydraLockout": case "DoingGameTransition":
                 return (LuaFunction) (vm, a) -> new Object[]{false};
+            // the chapter screen is done: tear its widgets down and let the battle screen take over
+            case "DoCSToGameTransition": return (LuaFunction) (vm, a) -> {
+                if (screenHost != null) screenHost.enterBattle();
+                return new Object[0];
+            };
             case "GetButtonX": return (LuaFunction) (vm, a) -> new Object[]{button(num(a, 0), 0)};
             case "GetButtonY": return (LuaFunction) (vm, a) -> new Object[]{button(num(a, 0), 1)};
             case "GetButtonH": return (LuaFunction) (vm, a) -> new Object[]{button(num(a, 0), 3)};
@@ -74,12 +108,49 @@ public final class App implements LuaObject {
         }
     }
 
+    /** a resource by id, or by the path the scripts pass with an optional variant name */
+    private ImageRes image(String name, String variant) {
+        if (name == null) return null;
+        ImageRes direct = resources.image(name);
+        if (direct != null && variant == null) return direct;
+        // "images/characters/status_icons", "grayscale": the app caches a second copy of that image
+        ImageRes src = direct;
+        if (src == null || src.w == 0) src = resources.imageByPath(name);
+        if (src == null) return null;
+        if (variant == null) return src;
+        return resources.cacheVariant(name + ":" + variant, src);
+    }
+
+    /** MakeGrayscale: a copy of the image with its colour turned into luminance */
+    private ImageRes grayscale(Object o) {
+        ImageRes src = ImageRes.of(o);
+        if (src == null) return null;
+        src.ensure();
+        int[] px = new int[src.px.length];
+        for (int i = 0; i < px.length; i++) {
+            int p = src.px[i];
+            int lum = (((p >> 16) & 0xFF) * 30 + ((p >> 8) & 0xFF) * 59 + (p & 0xFF) * 11) / 100;
+            px[i] = (p & 0xFF000000) | (lum << 16) | (lum << 8) | lum;
+        }
+        return new ImageRes(src.name + "_gray", src.w, src.h, px, src.cols);
+    }
+
     private int button(int id, int field) {
         int[] b = buttons.get(id);
         if (b != null) return b[field];
         Widget wgt = widgets.get(id);
         if (wgt != null) return field == 0 ? wgt.x : field == 1 ? wgt.y : field == 2 ? wgt.w : wgt.h;
         return 0;
+    }
+
+    /** the app tears a screen down: its widget and child buttons stop taking input and drawing */
+    public void removeWidget(int id) {
+        Widget w = widgets.remove(id);
+        if (w != null) {
+            w.buttons.clear();
+            w.luaObject = null;
+            w.visible = false;
+        }
     }
 
     /** stable host widget per id, so the Lua widget layer can link and look it up */
