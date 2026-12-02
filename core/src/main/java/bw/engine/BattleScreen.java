@@ -273,6 +273,59 @@ public final class BattleScreen implements GameLoop.Screen {
         return widget;
     }
 
+    /** the board widget the grid and its tiles live on */
+    public Widget board() {
+        return board;
+    }
+
+    /** the tile (native handle's Lua table) under (x,y), or null */
+    private Object tileAt(int x, int y) {
+        if (board == null || board.grid == null) return null;
+        int tw = intGlobal("gTileWidth", 50), th = intGlobal("gTileHeight", 50);
+        for (Object t : board.tiles) {
+            if (!(t instanceof LuaTable)) continue;
+            LuaTable tile = (LuaTable) t;
+            LuaTable handle = (LuaTable) tile.get("mCObj");
+            TileObj cell = handle == null ? null : (TileObj) handle.fallback;
+            if (cell == null) continue;
+            if (x >= cell.x && y >= cell.y && x < cell.x + tw && y < cell.y + th) return tile;
+        }
+        return null;
+    }
+
+    /** routes a mouse move into the board and tile-engine paths the scripts own */
+    public void mouseMove(int x, int y) {
+        if (board != null) board.mouseMove(x, y);
+        callGlobal("gBoard", "MouseMove", x, y);
+    }
+
+    /** selects or deselects the tile under (x,y) into the current word */
+    public void mouseDown(int x, int y) {
+        if (board != null) board.mouseDown(x, y);
+        callGlobal("gBoard", "MouseDown", x, y, 0, 1);
+        Object tile = tileAt(x, y);
+        if (tile instanceof LuaTable) {
+            LuaTable t = (LuaTable) tile;
+            LuaTable handle = (LuaTable) t.get("mCObj");
+            TileObj cell = handle == null ? null : (TileObj) handle.fallback;
+            Object canSelect = callMethod(t, "CanSelect", x, y);
+            boolean ok = canSelect == null || LuaVM.truthy(canSelect);
+            if (cell != null && ok) {
+                boolean now = !cell.selected;
+                cell.selected = now;
+                callMethod(t, "Select", now ? Boolean.TRUE : Boolean.FALSE);
+                // keep the script side in sync with the native selection flag
+                t.put("mSelected", now ? Boolean.TRUE : Boolean.FALSE);
+            }
+        }
+    }
+
+    /** releases the mouse into the board and tile-engine paths */
+    public void mouseUp(int x, int y) {
+        if (board != null) board.mouseUp(x, y);
+        callGlobal("gBoard", "MouseUp", x, y, 0, 1);
+    }
+
     @Override
     public void update() {
         try {
@@ -295,7 +348,7 @@ public final class BattleScreen implements GameLoop.Screen {
             callGlobal("gTileEngine", "Draw", g, Boolean.TRUE);
             callGlobal("gBattleEngine", "DrawCreaturesTopLayer", g);
             callDraw();
-            drawTiles();
+            // tiles are painted by the script side (TileEngine:Draw -> Tile:Draw) so the grid stays 1:1
             callGlobal("gBattleEngine", "DrawTopmostLayer", g);
             drawOverlays();
         } catch (RuntimeException e) {

@@ -305,7 +305,25 @@ public final class Widget implements LuaObject {
                 return (LuaFunction) (vm, a) -> NO;
             case "CursorIsOverGrid": return (LuaFunction) (vm, a) -> new Object[]{false};
             case "HasOverlays": return (LuaFunction) (vm, a) -> new Object[]{!overlays.isEmpty()};
-            case "GetWordTileSize": return (LuaFunction) (vm, a) -> new Object[]{0, 0};
+            case "GetWordTileSize": return (LuaFunction) (vm, a) -> {
+                int n = 0;
+                for (Object t : tiles) {
+                    if (t instanceof bw.lua.LuaTable) {
+                        bw.lua.LuaTable tt = (bw.lua.LuaTable) t;
+                        bw.engine.TileObj c = tt.get("mCObj") instanceof bw.lua.LuaTable
+                                ? (bw.engine.TileObj) ((bw.lua.LuaTable) tt.get("mCObj")).fallback : null;
+                        if (c != null && c.selected) n++;
+                    }
+                }
+                int tw = 50, th = 50;
+                bw.lua.LuaTable g = (bw.lua.LuaTable) vm.globals.get("gTileWidth");
+                // read globals via vm
+                Object gw = vm.globals.get("gTileWidth");
+                if (gw instanceof Number) tw = ((Number) gw).intValue();
+                Object gh = vm.globals.get("gTileHeight");
+                if (gh instanceof Number) th = ((Number) gh).intValue();
+                return new Object[]{n * tw, th};
+            };
             case "ValidateWord": case "CheckIfWordStillValid": return (LuaFunction) (vm, a) -> new Object[]{Boolean.TRUE};
             case "GetState": return (LuaFunction) (vm, a) -> new Object[]{state};
             case "SetState": return (LuaFunction) (vm, a) -> { state = n(a, 0, state); return NO; };

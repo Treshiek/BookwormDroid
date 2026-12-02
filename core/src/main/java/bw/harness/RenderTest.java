@@ -169,8 +169,21 @@ public final class RenderTest {
                 System.out.println(sb);
             }
         }
-        loop.runFor(1500);
+        // click a tile to exercise selection through the board/tile-engine paths
+        live.mouseMove(325, 325);
+        loop.runFor(50);
+        live.mouseDown(325, 325);
+        loop.runFor(50);
+        live.mouseUp(325, 325);
+        loop.runFor(300);
         capture(surface, new File(outDir, tag + "battle-a.png"));
+        // click a second, adjacent tile to build a word
+        live.mouseMove(375, 325);
+        loop.runFor(50);
+        live.mouseDown(375, 325);
+        loop.runFor(50);
+        live.mouseUp(375, 325);
+        loop.runFor(300);
         System.out.println("battle frame A (" + loop.updates() + " updates): " + battleState(vm, battle));
         loop.runFor(1200);
         capture(surface, new File(outDir, tag + "battle-b.png"));
@@ -221,6 +234,10 @@ public final class RenderTest {
         void mouseMove(int x, int y) {
             mouseX = x;
             mouseY = y;
+            if (delegate instanceof BattleScreen) {
+                ((BattleScreen) delegate).mouseMove(x, y);
+                return;
+            }
             cobj.mouseMove(x, y);
             call(vm, bm, "MouseMove", x, y);
         }
@@ -228,12 +245,20 @@ public final class RenderTest {
         void mouseDown(int x, int y) {
             mouseX = x;
             mouseY = y;
+            if (delegate instanceof BattleScreen) {
+                ((BattleScreen) delegate).mouseDown(x, y);
+                return;
+            }
             cobj.mouseDown(x, y);
         }
 
         void mouseUp(int x, int y) {
             mouseX = x;
             mouseY = y;
+            if (delegate instanceof BattleScreen) {
+                ((BattleScreen) delegate).mouseUp(x, y);
+                return;
+            }
             Widget.Button pressed = cobj.mouseUp(x, y);
             // the widget forwards (button, clickCount); the Lua handler ignores a click count below 1
             if (pressed == null) call(vm, bm, "MouseUp", x, y, 0, 1);
