@@ -467,17 +467,19 @@ public final class LuaVM {
         for (int loop = 0; loop < 1000; loop++) {
             if (o instanceof LuaTable) {
                 LuaTable t = (LuaTable) o;
-                // the class tables of this game inherit from their own metatable, so the chain can cycle;
-                // a repeated table simply means "not found"
+                // the class tables of this game inherit from their own metatable, so the chain can
+                // cycle; a repeated table ends it, and this dialect looks the rest up in the globals
+                // (the screens read self.mFadeVal, self.State_* and other _G constants that way)
                 if (seen == null) seen = new java.util.IdentityHashMap<>();
-                if (seen.put(t, Boolean.TRUE) != null) return fb == null ? null : fb.lookup(k);
+                if (seen.put(t, Boolean.TRUE) != null)
+                    return fb == null ? globalFallback(t, k) : fb.lookup(k);
                 if (fb == null) fb = t.fallback;
                 Object v = t.get(k);
                 if (v != null) return v;
                 LuaTable m = t.meta;
-                if (m == null) return fb == null ? null : fb.lookup(k);
+                if (m == null) return fb == null ? globalFallback(t, k) : fb.lookup(k);
                 Object h = m.get("__index");
-                if (h == null) return fb == null ? null : fb.lookup(k);
+                if (h == null) return fb == null ? globalFallback(t, k) : fb.lookup(k);
                 if (h instanceof LuaFunction) {
                     Object r = first(((LuaFunction) h).call(this, new Object[]{t, k}));
                     return r != null || fb == null ? r : fb.lookup(k);
@@ -495,16 +497,36 @@ public final class LuaVM {
     }
 
     private static final LuaFunction NOOP = (vm, a) -> new Object[0];
-    /** setprot(class, instance, level): the instance gets the class as its prototype. */
-    private static final LuaFunction SETPROT_FN = (vm, a) -> {
-        if (a.length >= 2 && a[0] instanceof LuaTable && a[1] instanceof LuaTable && a[0] != a[1]) {
-            LuaTable cls = (LuaTable) a[0];
-            LuaTable inst = (LuaTable) a[1];
-            if (inst.meta == null) inst.meta = new LuaTable();
-            inst.meta.put("__index", cls);
+
+    /**
+     * setprot(class, instance): the instance gets the class as its prototype.
+     *
+     * <p>The game's object model also lets an instance read constants that only exist as globals:
+     * the screens test {@code self.State_MapSlideIn}, read {@code self.mFadeVal} and so on, and those
+     * names live in {@code _G}. So the class ends its own chain at the globals table. Without this,
+     * such a test silently compares nil and the branch it guards never runs.
+     */
+    public static void setProt(LuaVM vm, LuaTable cls, LuaTable inst) {
+        if (inst.meta == null) inst.meta = new LuaTable();
+        inst.meta.put("__index", cls);
+        if (cls != vm.globals && cls != inst && (cls.meta == null || cls.meta.get("__index") == null)) {
+            if (cls.meta == null) cls.meta = new LuaTable();
+            cls.meta.put("__index", vm.globals);
         }
+    }
+
+    private static final LuaFunction SETPROT_FN = (vm, a) -> {
+        if (a.length >= 2 && a[0] instanceof LuaTable && a[1] instanceof LuaTable && a[0] != a[1])
+            setProt(vm, (LuaTable) a[0], (LuaTable) a[1]);
         return new Object[0];
     };
+
+    /** final step of a field lookup: this build of Lua keeps the screens' fields and the constants
+     *  they compare against in the same namespace, so a missing field is looked up in _G. */
+    private Object globalFallback(LuaTable from, Object k) {
+        if (from == globals || !(k instanceof String)) return null;
+        return globals.get(k);
+    }
 
     public void setindex(Object o, Object k, Object v) {
         // the shipped scripts contain assignments like `t.mAltarPAMS[i] = nil` on a nil field (typo for mAltarPAMs);

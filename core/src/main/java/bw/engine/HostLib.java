@@ -18,14 +18,35 @@ import java.util.TreeSet;
  * attempt into a work list.
  */
 public final class HostLib {
+    public static final int CURSOR_ARROW = 0, CURSOR_HAND = 1;
+
     /** names the scripts called that the host does not provide yet, with call counts */
     public static final Map<String, Integer> unimplemented = new LinkedHashMap<>();
 
     private final List<String> pakNames;
     private final Map<String, Object> profile = new LinkedHashMap<>();
+    /** where the profile is read from and written to, or null to keep it in memory only */
+    private final java.io.File profileFile;
+    /** the mouse cursor the screen asked for (hand over clickable chapters, arrow elsewhere) */
+    private int cursor = CURSOR_ARROW;
 
     public HostLib(List<String> pakNames) {
+        this(pakNames, null);
+    }
+
+    public HostLib(List<String> pakNames, java.io.File profileFile) {
         this.pakNames = pakNames;
+        this.profileFile = profileFile;
+        loadProfile();
+    }
+
+    public java.io.File profileFile() {
+        return profileFile;
+    }
+
+    /** the cursor the scripts last asked for with sexy.DoHandCursor/DoPointerCursor */
+    public int cursor() {
+        return cursor;
     }
 
     private static void reg(LuaTable t, String name, LuaFunction fn) {
@@ -72,7 +93,9 @@ public final class HostLib {
         });
         reg(sexy, "NumToCommaStr", (v, a) -> new Object[]{String.format("%,d", (long) ((Number) LuaVM.toNumber(a[0])).doubleValue())});
         reg(sexy, "PrintWarning", (v, a) -> new Object[0]);
-        for (String s : new String[]{"DebugMsgBox", "DoHandCursor", "DoPointerCursor", "SetMouseVisible",
+        reg(sexy, "DoHandCursor", (v, a) -> { cursor = CURSOR_HAND; return new Object[0]; });
+        reg(sexy, "DoPointerCursor", (v, a) -> { cursor = CURSOR_ARROW; return new Object[0]; });
+        for (String s : new String[]{"DebugMsgBox", "SetMouseVisible",
                 "DoCurtainTransition", "DoZoom", "PlaySample", "StopSample", "PlaySong", "FadeOutSample",
                 "LoadPAMFile", "PlayPopAnim", "UpdatePopAnim", "DeletePopAnim", "SetPopAnimColor",
                 "ChangePopAnimCallback", "GetPopAnimFile", "GetPopAnimLabelFrame", "ResetPopAnim"}) {
@@ -86,12 +109,38 @@ public final class HostLib {
         reg(prof, "Set", (v, a) -> { profile.put(LuaVM.tostr(a[0]), a.length > 1 ? a[1] : null); return new Object[0]; });
         reg(prof, "KeyExists", (v, a) -> new Object[]{profile.containsKey(LuaVM.tostr(a[0]))});
         reg(prof, "TableSize", (v, a) -> new Object[]{profile.size()});
+        // profile tables: the scripts store chapter lists and ask how many entries they hold
+        reg(prof, "GetTableSize", (v, a) -> {
+            Object t = a.length > 0 ? profile.get(LuaVM.tostr(a[0])) : null;
+            return new Object[]{t instanceof LuaTable ? ((LuaTable) t).keys().size() : 0};
+        });
+        reg(prof, "GetTable", (v, a) -> {
+            Object t = a.length > 0 ? profile.get(LuaVM.tostr(a[0])) : null;
+            if (t == null && a.length > 0) {
+                t = new LuaTable();
+                profile.put(LuaVM.tostr(a[0]), t);
+            }
+            return new Object[]{t};
+        });
         reg(prof, "Delete", (v, a) -> { profile.remove(LuaVM.tostr(a[0])); return new Object[0]; });
-        reg(prof, "Save", (v, a) -> new Object[0]);
+        reg(prof, "Save", (v, a) -> { saveProfile(); return new Object[0]; });
         prof.put("get", prof.get("Get"));
         prof.put("set", prof.get("Set"));
         prof.put("save", prof.get("Save"));
         g.put("profile", prof);
+
+        // ---- convpanel: the C++ conversation-panel singleton. The book's Update asks it every frame
+        // whether a dialog is up; with nothing on screen nothing is blocked. The dialog pages
+        // themselves are the tutorial system, which only runs once a chapter starts.
+        LuaTable conv = new LuaTable();
+        reg(conv, "Active", (v, a) -> new Object[]{false});
+        for (String name : new String[]{"New", "AddNewPanel", "Activate", "SetGenericComp",
+                "SetGenericCompletionCallback", "SetInactiveCallback", "SetUpdateCallback", "SetDrawCallback",
+                "SetFinishedCallback", "AddTextPage", "SetDefaults", "SetContinueTextColor", "SetInnerColor",
+                "SetAnim", "AlignAnim", "SlidePortrait", "SetTextRect", "OffsetPanelY", "SetPulseValues"}) {
+            stub(conv, name, "convpanel");
+        }
+        g.put("convpanel", conv);
 
         // the scripts strip this suffix from the names returned by sexy.GetFilesInDirectory
         g.put("EXTENSION", ".lua");
@@ -100,12 +149,8 @@ public final class HostLib {
         // the scripts build objects (BookManager:Init does exactly this). One-argument calls just mark a
         // table as protected, so they are a no-op here.
         g.put("setprot", (LuaFunction) (v, a) -> {
-            if (a.length >= 2 && a[0] instanceof LuaTable && a[1] instanceof LuaTable) {
-                LuaTable cls = (LuaTable) a[0];
-                LuaTable inst = (LuaTable) a[1];
-                if (inst.meta == null) inst.meta = new LuaTable();
-                inst.meta.put("__index", cls);
-            }
+            if (a.length >= 2 && a[0] instanceof LuaTable && a[1] instanceof LuaTable)
+                LuaVM.setProt(v, (LuaTable) a[0], (LuaTable) a[1]);
             return new Object[0];
         });
 
@@ -133,6 +178,145 @@ public final class HostLib {
 
         g.put("Rand", (LuaFunction) (v, a) -> new Object[]{java.util.concurrent.ThreadLocalRandom.current().nextInt()});
         g.put("IntUpdateLexWB", (LuaFunction) (v, a) -> new Object[0]);
+    }
+
+    // ---- profile storage
+    //
+    // The scripts keep their save data in `profile` (CompletedChapters, CurrentBook, EnabledMiniGames,
+    // ...). The original writes a binary user file; the port writes the same values as a small text
+    // file so saves survive a restart and can be inspected. Values are numbers, booleans, strings and
+    // tables of those.
+
+    /** reads the profile file if it exists; a missing file just means a new player */
+    public void loadProfile() {
+        profile.clear();
+        if (profileFile == null || !profileFile.isFile()) return;
+        try {
+            java.util.List<String> lines = java.nio.file.Files.readAllLines(profileFile.toPath());
+            for (String line : lines) {
+                String t = line.trim();
+                if (t.isEmpty() || t.startsWith("#")) continue;
+                int eq = t.indexOf('=');
+                if (eq < 0) continue;
+                String key = t.substring(0, eq).trim();
+                Object v = parseValue(t.substring(eq + 1).trim());
+                profile.put(key, v);
+            }
+        } catch (java.io.IOException e) {
+            System.out.println("[warn] could not read profile " + profileFile + ": " + e.getMessage());
+        }
+    }
+
+    /** writes the profile file, the way profile:Save() does when the game records progress */
+    public void saveProfile() {
+        if (profileFile == null) return;
+        StringBuilder sb = new StringBuilder("# BookwormDroid profile\n");
+        for (Map.Entry<String, Object> e : profile.entrySet())
+            sb.append(e.getKey()).append(" = ").append(writeValue(e.getValue())).append('\n');
+        try {
+            java.io.File parent = profileFile.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            java.nio.file.Files.write(profileFile.toPath(), sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            System.out.println("[warn] could not write profile " + profileFile + ": " + e.getMessage());
+        }
+    }
+
+    private static String writeValue(Object v) {
+        if (v == null) return "nil";
+        if (v instanceof String) return '"' + ((String) v).replace("\\", "\\\\").replace("\"", "\\\"") + '"';
+        if (v instanceof LuaTable) {
+            LuaTable t = (LuaTable) v;
+            // 0-based dense tables are the game's arrays (chapter lists); everything else is a map
+            boolean array = t.get(0) != null;
+            StringBuilder sb = new StringBuilder("{");
+            boolean first = true;
+            for (Object k : t.keys()) {
+                if (!first) sb.append("; ");
+                first = false;
+                if (array && k instanceof Integer) sb.append(writeValue(t.get(k)));
+                else sb.append('[').append(writeValue(k)).append("]=").append(writeValue(t.get(k)));
+            }
+            return sb.append('}').toString();
+        }
+        return String.valueOf(v);
+    }
+
+    private static Object parseValue(String src) {
+        Parser p = new Parser(src);
+        Object v = p.value();
+        return v;
+    }
+
+    /** minimal reader for the profile format above */
+    private static final class Parser {
+        private final String s;
+        private int i;
+
+        Parser(String s) { this.s = s; }
+
+        Object value() {
+            skip();
+            if (i >= s.length()) return null;
+            char c = s.charAt(i);
+            if (c == '{') {
+                i++;
+                LuaTable t = new LuaTable();
+                // the game's Lua keeps 0-based arrays (#t counts from 0), so bare values start at 0
+                int index = 0;
+                for (;;) {
+                    skip();
+                    if (i >= s.length()) break;
+                    if (s.charAt(i) == '}') { i++; break; }
+                    Object v;
+                    boolean explicit = s.charAt(i) == '[';
+                    if (explicit) {
+                        i++;
+                        v = value();
+                        skip();
+                        if (i < s.length() && s.charAt(i) == ']') i++;
+                    } else {
+                        v = value();
+                    }
+                    skip();
+                    if (i < s.length() && s.charAt(i) == '=') {
+                        i++;
+                        Object val = value();
+                        // numeric keys stay numeric: the save stores per-book lists (CompletedChapters[bookNum])
+                        t.put(v instanceof Integer || v instanceof Double ? v : String.valueOf(v), val);
+                    } else {
+                        t.put(index++, v);
+                    }
+                    skip();
+                    if (i < s.length() && (s.charAt(i) == ';' || s.charAt(i) == ',')) i++;
+                }
+                return t;
+            }
+            if (c == '"') {
+                i++;
+                StringBuilder sb = new StringBuilder();
+                while (i < s.length() && s.charAt(i) != '"') {
+                    char ch = s.charAt(i++);
+                    if (ch == '\\' && i < s.length()) ch = s.charAt(i++);
+                    sb.append(ch);
+                }
+                if (i < s.length()) i++;
+                return sb.toString();
+            }
+            int start = i;
+            while (i < s.length() && ";,}=]".indexOf(s.charAt(i)) < 0) i++;
+            String tok = s.substring(start, i).trim();
+            if (tok.equals("true")) return true;
+            if (tok.equals("false")) return false;
+            if (tok.equals("nil") || tok.isEmpty()) return null;
+            try { return Integer.valueOf(tok); } catch (NumberFormatException ignored) { }
+            try { return Double.valueOf(tok); } catch (NumberFormatException ignored) { }
+            return tok;
+        }
+
+        void skip() {
+            while (i < s.length() && Character.isWhitespace(s.charAt(i))) i++;
+        }
     }
 
     /** Returns the bare file names matching a Windows glob; {@code *.lua} matches the bytecode {@code .luc}. */

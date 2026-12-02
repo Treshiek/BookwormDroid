@@ -42,6 +42,10 @@ public final class App implements LuaObject {
             case "GetHeight": case "GetScreenHeight": case "GetAppHeight":
                 return (LuaFunction) (vm, a) -> new Object[]{screen.h};
             case "Is3DAccelerated": return (LuaFunction) (vm, a) -> new Object[]{false};
+            // the screens gate their per-frame work on these: no cutscene is running and no
+            // hydra lockout is queued while the chapter screen is up
+            case "DoingCurtainTransition": case "QueuedHydraLockout": case "DoingGameTransition":
+                return (LuaFunction) (vm, a) -> new Object[]{false};
             case "GetButtonX": return (LuaFunction) (vm, a) -> new Object[]{button(num(a, 0), 0)};
             case "GetButtonY": return (LuaFunction) (vm, a) -> new Object[]{button(num(a, 0), 1)};
             case "GetButtonH": return (LuaFunction) (vm, a) -> new Object[]{button(num(a, 0), 3)};

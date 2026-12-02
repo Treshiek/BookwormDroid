@@ -75,6 +75,42 @@ public final class Widget implements LuaObject {
         return b;
     }
 
+    /** the child button under a screen point, or null; disabled buttons do not take the mouse */
+    public Button hitTest(int px, int py) {
+        for (Button b : buttons.values()) {
+            if (!b.visible || !b.enabled) continue;
+            if (px >= b.x && py >= b.y && px < b.x + b.w && py < b.y + b.h) return b;
+        }
+        return null;
+    }
+
+    /** hover tracking for the child buttons (the Lua draw hook does not see these) */
+    public void mouseMove(int px, int py) {
+        Button hit = hitTest(px, py);
+        for (Button b : buttons.values()) b.over = b == hit;
+    }
+
+    /** presses the button under the point and returns it, so the caller can run its action */
+    public Button mouseDown(int px, int py) {
+        Button b = hitTest(px, py);
+        if (b != null) b.down = true;
+        return b;
+    }
+
+    /** releases the mouse: returns the button if it was pressed here, and clears the press state */
+    public Button mouseUp(int px, int py) {
+        Button b = hitTest(px, py);
+        Button pressed = b != null && b.down ? b : null;
+        for (Button other : buttons.values()) other.down = false;
+        return pressed;
+    }
+
+    /** the C++ screen greys out its Enter button while a chapter transition is running */
+    public void disableContinueButton() {
+        for (Button b : buttons.values())
+            if ("ButtonId_Continue".equals(b.name)) b.enabled = false;
+    }
+
     /** exposes the child button handles on a linked Lua widget object (self["ButtonId_Continue"]) */
     public void publishTo(bw.lua.LuaTable lua) {
         for (Button b : buttons.values()) lua.put(b.name, b.id);
@@ -129,6 +165,11 @@ public final class Widget implements LuaObject {
             case "GetId": case "GetID": return (LuaFunction) (vm, a) -> new Object[]{id};
             // a Lua widget asks its native object for the widget it wraps (DProps.WidgetCreated)
             case "GetWidget": return (LuaFunction) (vm, a) -> new Object[]{this};
+            case "DisableContinueButton": return (LuaFunction) (vm, a) -> { disableContinueButton(); return NO; };
+            case "EnableContinueButton": return (LuaFunction) (vm, a) -> {
+                for (Button b : buttons.values()) if ("ButtonId_Continue".equals(b.name)) b.enabled = true;
+                return NO;
+            };
             case "GetButtonX": case "GetX": case "GetAbsPos": return (LuaFunction) (vm, a) -> {
                 Button b = button(a);
                 return new Object[]{b == null ? x : b.x};

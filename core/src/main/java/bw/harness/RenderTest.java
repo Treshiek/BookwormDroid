@@ -2,7 +2,9 @@ package bw.harness;
 
 import bw.engine.App;
 import bw.engine.BookScreen;
+import bw.engine.GameLoop;
 import bw.engine.Gfx;
+import bw.engine.HostLib;
 import bw.engine.Resources;
 import bw.engine.Surface;
 import bw.engine.Widget;
@@ -18,19 +20,23 @@ import java.io.File;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Boots the real scripts, runs the initial resource load, then asks BookManager for Book 1's
- * chapter-select screen and writes the frame to a PNG.
+ * Runs Book 1's chapter-select screen the way the app does: a real frame loop at the game's update
+ * rate, mouse input routed to the book scripts, and a PNG per capture point.
  *
- * <pre>java -cp out bw.harness.RenderTest main.pak out.png</pre>
+ * <pre>java -cp out bw.harness.RenderTest main.pak [outDir]</pre>
  */
 public final class RenderTest {
     public static void main(String[] args) throws Exception {
         Path pak = Paths.get(args.length > 0 ? args[0] : "main.pak");
-        File out = new File(args.length > 1 ? args[1] : "chapter_select.png");
+        File outDir = new File(args.length > 1 ? args[1] : "artifacts");
+        File profileFile = new File(args.length > 2 ? args[2] : new File(outDir, "profile.txt").getPath());
+        String tag = args.length > 3 ? args[3] : "";
+        if (!outDir.exists() && !outDir.mkdirs()) throw new IllegalStateException("cannot create " + outDir);
         Map<String, byte[]> files = Pak.load(pak);
         System.out.println("pak entries: " + files.size());
 
@@ -38,7 +44,8 @@ public final class RenderTest {
         Map<String, Integer> missing = new LinkedHashMap<>();
         vm.missingGlobalHook = n -> missing.merge(n, 1, Integer::sum);
         StdLib.open(vm, n -> Boot.resolve(files, n));
-        new bw.engine.HostLib(new ArrayList<>(files.keySet())).install(vm);
+        HostLib host = new HostLib(new ArrayList<>(files.keySet()), profileFile);
+        host.install(vm);
 
         byte[] mainChunk = Boot.find(files, "scripts/main.luc");
         vm.load(mainChunk).call(vm, new Object[0]);
@@ -52,57 +59,236 @@ public final class RenderTest {
 
         int w = intGlobal(vm, "gAppWidth", 1024), h = intGlobal(vm, "gAppHeight", 768);
         System.out.println("app size: " + w + "x" + h);
-        Surface screen = new Surface(w, h);
-        screen.fillRect(0, 0, w, h, 0xFF000000);
-        App app = new App(resources, screen);
+        Surface surface = new Surface(w, h);
+        App app = new App(resources, surface);
         Gfx g = app.gfx;
         vm.globals.put("gCApp", app);
         vm.globals.put("gApp", app);
 
         step("LoadInitialResources", () -> call(vm, main, "LoadInitialResources"));
 
-        // ---- Book 1 chapter select
-        // The C++ side builds the screen widget with its buttons and hands it to the linked
-        // constructor; BookManager.NewCObject(cobj) runs BookManager:Init(cobj) against it.
+        // ---- the BookManager screen: native widget + the Lua half the scripts construct
         Widget cobj = BookScreen.create(vm, app);
         vm.globals.put("gBookManagerCObj", cobj);
-        Object bookManager = null;
-        try {
-            bookManager = eval(vm, "return BookManager.NewCObject(gBookManagerCObj)");
-        } catch (LuaError e) {
-            System.out.println("BookManager construction failed -> " + e.getMessage());
-        }
-        if (bookManager != null) {
-            final Object bm = bookManager;
-            // the native widget publishes its child handles on the Lua object it is linked to; the
-            // scripts read them as self["ButtonId_Continue"] and key their layout table by them
-            if (bm instanceof LuaTable) cobj.publishTo((LuaTable) bm);
-            vm.globals.put("gBookManager", bm);
-            // Setup is the real entry point: it loads the book scripts and builds the component
-            // coordinate table the book screen is laid out from.
-            step("Setup", () -> call(vm, bm, "Setup"));
-            // SelectBookNumber(bookNum, bLoadResources): the second argument is what makes the book load
-            // its chapter-select screen resources (Book:LoadChapterSelScreenResources).
-            step("SelectBookNumber(1, true)", () -> call(vm, bm, "SelectBookNumber", 1, Boolean.TRUE));
+        Object bm = eval(vm, "return BookManager.NewCObject(gBookManagerCObj)");
+        if (bm == null) throw new IllegalStateException("BookManager.NewCObject returned nil");
+        cobj.publishTo((LuaTable) bm);
+        vm.globals.put("gBookManager", bm);
 
-            // BookManager:Update drives the screen through State_MapSlideIn to State_Normal; the resting
-            // layout is the one LoadBookScripts built, so put the widget in its resting state and draw.
-            call(vm, cobj, "SetState", intGlobal(vm, "State_Normal", 0));
-            // the chapter-select screen is drawn by the selected book through BookManager:Draw
-            step("Draw", () -> call(vm, bm, "Draw", g));
-            // the native widget paints its child buttons after the Lua draw hook returns
-            cobj.draw(g);
-        }
+        step("Setup", () -> call(vm, bm, "Setup"));
+        step("SelectBookNumber(1, true)", () -> call(vm, bm, "SelectBookNumber", 1, Boolean.TRUE));
 
-        write(out, screen);
+        LuaTable book = selectedBook(vm, bm);
+        LiveScreen live = new LiveScreen(vm, bm, cobj, g, surface);
+
+        // BookManager:Update only ever enters the chapter map from State_MapSlideIn: that branch slides
+        // the components in, fades the screen from 0 to 255 and then settles on State_Normal. It is the
+        // entry the app performs when the screen appears, so set it and its starting layout here.
+        call(vm, cobj, "SetState", intGlobal(vm, "State_MapSlideIn", 3));
+        step("InitComponentCoords(State_MapSlideIn)", () -> call(vm, bm, "InitComponentCoords",
+                intGlobal(vm, "State_MapSlideIn", 3)));
+        GameLoop loop = new GameLoop(live);
+
+        // the map screen slides in and the fade runs from 0 to 255; catch it mid-transition first
+        loop.runFor(250);
+        capture(surface, new File(outDir, tag + "map-slidein.png"));
+        System.out.println("slide-in (" + loop.updates() + " updates): " + describe(vm, bm, book, cobj, host));
+
+        // let the map finish sliding in and the book's own SelectChapter/FillInPath run
+        loop.runFor(1400);
+        capture(surface, new File(outDir, tag + "map-a.png"));
+        System.out.println("frame A (" + loop.updates() + " updates): " + describe(vm, bm, book, cobj, host));
+
+        // the same state a second later: the icon animation and the mascot must have advanced
+        loop.runFor(600);
+        capture(surface, new File(outDir, tag + "map-b.png"));
+        System.out.println("frame B (" + loop.updates() + " updates): " + describe(vm, bm, book, cobj, host));
+
+        // ---- hover and click the chapter the save leaves playable, through the same handlers the
+        // widget forwards to (BookManager:MouseMove / MouseUp -> Book:MouseMove / MouseUp)
+        int target = firstPlayableChapter(vm, book);
+        int[] rect = chapterRect(vm, book, target);
+        int cx = rect[0] + rect[2] / 2, cy = rect[1] + rect[3] / 2;
+        System.out.println("clicking chapter " + target + " at " + Arrays.toString(rect)
+                + " center " + cx + "," + cy);
+        live.mouseMove(cx, cy);
+        loop.runFor(200);
+        capture(surface, new File(outDir, tag + "map-hover.png"));
+        System.out.println("hover (" + loop.updates() + " updates): " + describe(vm, bm, book, cobj, host));
+
+        live.mouseDown(cx, cy);
+        loop.runFor(100);
+        live.mouseUp(cx, cy);
+        loop.runFor(3000);
+        capture(surface, new File(outDir, tag + "map-click.png"));
+        System.out.println("click (" + loop.updates() + " updates): " + describe(vm, bm, book, cobj, host));
+
         System.out.println("blits: " + Surface.blitCalls);
         System.out.println("images decoded: " + resources.decodedImages + "  failed: " + resources.decodeFailures);
         if (!App.unimplemented.isEmpty()) System.out.println("gCApp calls not implemented: " + App.unimplemented);
         if (!missing.isEmpty()) System.out.println("globals that stayed nil: " + missing.size());
-        System.out.println("wrote " + out.getAbsolutePath());
+    }
+
+    // ------------------------------------------------------------------ the screen the loop drives
+
+    /** Update and Draw go through BookManager, exactly what the native widget calls per frame */
+    private static final class LiveScreen implements GameLoop.Screen {
+        private final LuaVM vm;
+        private final Object bm;
+        private final Widget cobj;
+        private final Gfx g;
+        private final Surface surface;
+        private int mouseX, mouseY;
+
+        LiveScreen(LuaVM vm, Object bm, Widget cobj, Gfx g, Surface surface) {
+            this.vm = vm;
+            this.bm = bm;
+            this.cobj = cobj;
+            this.g = g;
+            this.surface = surface;
+        }
+
+        @Override
+        public void update() {
+            call(vm, bm, "Update");
+        }
+
+        @Override
+        public void draw() {
+            Arrays.fill(surface.px, 0xFF000000);
+            call(vm, bm, "Draw", g);
+            // the native widget paints its children after the Lua draw hook returns
+            cobj.draw(g);
+        }
+
+        void mouseMove(int x, int y) {
+            mouseX = x;
+            mouseY = y;
+            cobj.mouseMove(x, y);
+            call(vm, bm, "MouseMove", x, y);
+        }
+
+        void mouseDown(int x, int y) {
+            mouseX = x;
+            mouseY = y;
+            cobj.mouseDown(x, y);
+        }
+
+        void mouseUp(int x, int y) {
+            mouseX = x;
+            mouseY = y;
+            Widget.Button pressed = cobj.mouseUp(x, y);
+            // the widget forwards (button, clickCount); the Lua handler ignores a click count below 1
+            if (pressed == null) call(vm, bm, "MouseUp", x, y, 0, 1);
+        }
+
+        int mouseX() { return mouseX; }
+        int mouseY() { return mouseY; }
+    }
+
+    // ------------------------------------------------------------------ introspection of the live state
+
+    private static LuaTable selectedBook(LuaVM vm, Object bm) {
+        Object book = vm.index(bm, "mSelectedBook");
+        return book instanceof LuaTable ? (LuaTable) book : null;
+    }
+
+    /**
+     * The rect a chapter takes the mouse in: Book:Draw draws the icons at the coordinates it is given
+     * plus the chapter's own mX/mY, and Chapter:MouseOver tests mX+mXOff .. +mWidth in the same space.
+     */
+    private static int[] chapterRect(LuaVM vm, LuaTable book, int chapterNumber) {
+        int mapX = 0, mapY = 0;
+        Object chapters = vm.index(book, "mChapters");
+        if (chapters instanceof LuaTable) {
+            for (Object k : ((LuaTable) chapters).keys()) {
+                Object v = ((LuaTable) chapters).get(k);
+                if (!(v instanceof LuaTable)) continue;
+                LuaTable c = (LuaTable) v;
+                if (num(vm.index(c, "mChapterNumber")) != chapterNumber) continue;
+                return new int[]{mapX + num(vm.index(c, "mX")) + num(vm.index(c, "mXOff")),
+                        mapY + num(vm.index(c, "mY")) + num(vm.index(c, "mYOff")),
+                        num(vm.index(c, "mWidth")), num(vm.index(c, "mHeight"))};
+            }
+        }
+        throw new IllegalStateException("no chapter " + chapterNumber);
+    }
+
+    /** the first real chapter that is not finished, i.e. the one the player can pick next */
+    private static int firstPlayableChapter(LuaVM vm, LuaTable book) {
+        Object chapters = vm.index(book, "mChapters");
+        int best = 1;
+        boolean found = false;
+        if (chapters instanceof LuaTable) {
+            for (Object k : ((LuaTable) chapters).keys()) {
+                Object v = ((LuaTable) chapters).get(k);
+                if (!(v instanceof LuaTable)) continue;
+                LuaTable c = (LuaTable) v;
+                if (LuaVM.truthy(vm.index(c, "mIsMiniGame"))) continue;
+                if (LuaVM.truthy(vm.index(c, "mCompleted"))) continue;
+                int n = num(vm.index(c, "mChapterNumber"));
+                if (!found || n < best) { best = n; found = true; }
+            }
+        }
+        return best;
+    }
+
+    private static String describe(LuaVM vm, Object bm, LuaTable book, Widget cobj, HostLib host) {
+        StringBuilder sb = new StringBuilder();
+        Object state = vm.index(cobj, "GetState");
+        sb.append("state=").append(callValue(vm, state, cobj));
+        sb.append(" gUpdateCnt=").append(num(vm.globals.get("gUpdateCnt")));
+        sb.append(" fade=").append(num(vm.globals.get("mFadeVal")));
+        sb.append(" cursor=").append(host.cursor() == HostLib.CURSOR_HAND ? "hand" : "arrow");
+        for (Widget.Button btn : cobj.buttons.values())
+            sb.append(' ').append(btn.name).append('[').append(btn.x).append(',').append(btn.y)
+                    .append(' ').append(btn.w).append('x').append(btn.h)
+                    .append(btn.enabled ? "" : " disabled").append(btn.visible ? "" : " hidden").append(']');
+        if (book != null) {
+            Object sel = vm.index(book, "mSelectedChapter");
+            sb.append(" selected=").append(sel instanceof LuaTable
+                    ? num(vm.index(sel, "mChapterNumber")) : "none");
+            Object text = vm.globals.get("mCurrentText");
+            if (text instanceof LuaTable) sb.append(" text=").append(vm.index(text, "mHeader"));
+            sb.append(" points=").append(tableSize(vm.index(book, "mPoints")));
+            sb.append(" visiblePoints=").append(countVisible(vm, vm.index(book, "mPoints")));
+            sb.append(" chapters=[");
+            Object chapters = vm.index(book, "mChapters");
+            if (chapters instanceof LuaTable) {
+                for (Object k : ((LuaTable) chapters).keys()) {
+                    Object v = ((LuaTable) chapters).get(k);
+                    if (!(v instanceof LuaTable)) continue;
+                    LuaTable c = (LuaTable) v;
+                    Object anim = vm.index(c, "mDefaultAnim");
+                    Object cel = anim instanceof LuaTable ? vm.index(anim, "mCel") : null;
+                    sb.append('#').append(num(vm.index(c, "mChapterNumber")))
+                            .append(cel == null ? "" : ":" + cel)
+                            .append(LuaVM.truthy(vm.index(c, "mSelected")) ? "*" : "")
+                            .append(LuaVM.truthy(vm.index(c, "mCompleted")) ? "v" : "")
+                            .append(' ');
+                }
+            }
+            sb.append(']');
+        }
+        return sb.toString();
+    }
+
+    private static int countVisible(LuaVM vm, Object points) {
+        if (!(points instanceof LuaTable)) return 0;
+        int n = 0;
+        for (Object k : ((LuaTable) points).keys()) {
+            Object v = ((LuaTable) points).get(k);
+            if (v instanceof LuaTable && LuaVM.truthy(vm.index(v, "mVisible"))) n++;
+        }
+        return n;
+    }
+
+    private static int tableSize(Object t) {
+        return t instanceof LuaTable ? ((LuaTable) t).keys().size() : 0;
     }
 
     // ------------------------------------------------------------------ helpers
+
     interface Step { Object[] run(); }
 
     private static void step(String name, Step s) {
@@ -120,7 +306,7 @@ public final class RenderTest {
         if (obj == null) throw new LuaError("cannot call " + method + " on nil");
         Object f = vm.index(obj, method);
         if (!(f instanceof LuaFunction)) throw new LuaError("no method '" + method + "' on " + obj);
-        // Lua methods take their object as the first argument; host objects (widgets, images) do not
+        // Lua methods take their object as the first argument; host objects do not
         if (obj instanceof LuaTable) {
             Object[] full = new Object[args.length + 1];
             full[0] = obj;
@@ -128,6 +314,12 @@ public final class RenderTest {
             return vm.call(f, full);
         }
         return vm.call(f, args);
+    }
+
+    private static Object callValue(LuaVM vm, Object f, Object self) {
+        if (!(f instanceof LuaFunction)) return null;
+        Object[] r = vm.call(f, self);
+        return r.length > 0 ? r[0] : null;
     }
 
     private static Object eval(LuaVM vm, String src) {
@@ -140,13 +332,18 @@ public final class RenderTest {
 
     private static int intGlobal(LuaVM vm, String name, int def) {
         Object v = vm.globals.get(name);
-        if (v instanceof Number) return ((Number) v).intValue();
-        return def;
+        return v instanceof Number ? ((Number) v).intValue() : def;
     }
 
-    private static void write(File out, Surface s) throws Exception {
+    private static int num(Object o) {
+        Number n = LuaVM.toNumber(o);
+        return n == null ? 0 : (int) Math.round(n.doubleValue());
+    }
+
+    private static void capture(Surface s, File out) throws Exception {
         BufferedImage bi = new BufferedImage(s.w, s.h, BufferedImage.TYPE_INT_ARGB);
         bi.setRGB(0, 0, s.w, s.h, s.px, 0, s.w);
         ImageIO.write(bi, "png", out);
+        System.out.println("wrote " + out.getPath());
     }
 }

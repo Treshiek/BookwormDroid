@@ -25,6 +25,8 @@ public final class FontRes implements LuaObject {
     private final int[][] rects;
     private final int[][] offsets;
     public int ascent, height;
+    /** distance from one line's origin to the next: the font's ascent, as PopCap's ImageFont does */
+    public int lineSpacing;
     /** advance for characters the atlas does not carry a glyph for (the space is one of them) */
     public int spaceWidth;
 
@@ -37,6 +39,7 @@ public final class FontRes implements LuaObject {
         this.offsets = offsets;
         for (int[] r : rects) height = Math.max(height, r[3]);
         ascent = height;
+        lineSpacing = height;
     }
 
     public static FontRes parse(String name, String txt, ImageRes image) {
@@ -88,9 +91,16 @@ public final class FontRes implements LuaObject {
             if (rects[i] == null) rects[i] = new int[]{0, 0, widths[i], 1};
             if (offs[i] == null) offs[i] = new int[]{0, 0};
         }
-        int spaceWidth = 0;
+        int spaceWidth = 0, ascent = 0, ascentPad = 0;
         for (String line : lines) {
             String t = line.trim();
+            java.util.regex.Matcher lm = java.util.regex.Pattern
+                    .compile("^LayerSet(Ascent|AscentPadding)\\s+\\w+\\s+(-?\\d+)").matcher(t);
+            if (lm.find()) {
+                int val = Integer.parseInt(lm.group(2));
+                if ("AscentPadding".equals(lm.group(1))) ascentPad = val;
+                else ascent = val;
+            }
             // LayerSetCharWidths Main (' ') (5);  -- the atlas carries no glyph for a space
             if (t.startsWith("LayerSetCharWidths")) {
                 java.util.regex.Matcher m = java.util.regex.Pattern
@@ -102,6 +112,13 @@ public final class FontRes implements LuaObject {
         for (int i = 0; i < c.length; i++) c[i] = cs.get(i);
         FontRes f = new FontRes(name, image, c, widths, rects, offs);
         f.spaceWidth = spaceWidth;
+        // the font's own metrics: ascent is the distance between baselines, the ascent plus its
+        // padding is the height of one drawn line (the atlas rectangles carry extra blank rows)
+        if (ascent > 0) {
+            f.ascent = ascent;
+            f.height = ascent + ascentPad;
+            f.lineSpacing = ascent;
+        }
         return f;
     }
 
@@ -173,7 +190,7 @@ public final class FontRes implements LuaObject {
         int y = a.length > 2 ? (int) LuaVM.toNumber(a[2]).doubleValue() : 0;
         int wrap = a.length > 3 && LuaVM.toNumber(a[3]) != null ? (int) LuaVM.toNumber(a[3]).doubleValue() : 0;
         // WriteWordWrapped(text, x, y, width, maxHeight, lineSpacing[, flags])
-        int lineH = height + (a.length > 5 && LuaVM.toNumber(a[5]) != null ? (int) LuaVM.toNumber(a[5]).doubleValue() : 0);
+        int lineH = lineSpacing + (a.length > 5 && LuaVM.toNumber(a[5]) != null ? (int) LuaVM.toNumber(a[5]).doubleValue() : 0);
         for (String line : wrapLines(s, wrap)) {
             draw(gfx, vm, line, x, y);
             y += lineH;
@@ -183,7 +200,7 @@ public final class FontRes implements LuaObject {
     public int wrappedHeight(LuaVM vm, Object[] a) {
         String s = LuaVM.tostr(a.length > 0 ? a[0] : "");
         int wrap = a.length > 1 && LuaVM.toNumber(a[1]) != null ? (int) LuaVM.toNumber(a[1]).doubleValue() : 0;
-        int lineH = height + (a.length > 3 && LuaVM.toNumber(a[3]) != null ? (int) LuaVM.toNumber(a[3]).doubleValue() : 0);
+        int lineH = lineSpacing + (a.length > 3 && LuaVM.toNumber(a[3]) != null ? (int) LuaVM.toNumber(a[3]).doubleValue() : 0);
         return wrapLines(s, wrap).size() * lineH;
     }
 
