@@ -53,6 +53,15 @@ public final class HostLib {
         t.put(name, fn);
     }
 
+    /**
+     * Registers a method the scripts call with ':' ({@code sexy:PlayPopAnim(id, frame)}), dropping the
+     * table itself from the argument list again.
+     */
+    private static void regSelf(LuaTable t, String name, LuaFunction fn) {
+        t.put(name, (LuaFunction) (vm, a) -> fn.call(vm, a.length > 0 && a[0] == t
+                ? java.util.Arrays.copyOfRange(a, 1, a.length) : a));
+    }
+
     private static void stub(LuaTable t, String name, String kind) {
         t.put(name, (LuaFunction) (vm, a) -> {
             unimplemented.merge(kind + "." + name, 1, Integer::sum);
@@ -65,39 +74,42 @@ public final class HostLib {
      * the ids; every call here is the animation slot with that id.
      */
     private static void installPopAnim(LuaTable sexy) {
-        reg(sexy, "LoadPAMFile", (vm, a) -> {
+
+        regSelf(sexy, "LoadPAMFile", (vm, a) -> {
             Pam.Anims anims = Pam.Anims.INSTANCE;
             if (anims != null) anims.loadFile(LuaVM.tostr(a.length > 0 ? a[0] : null),
                     LuaVM.tostr(a.length > 1 ? a[1] : null), arg(a, 2, -1));
             return new Object[0];
         });
-        reg(sexy, "ClonePAM", (vm, a) -> {
+        regSelf(sexy, "ClonePAM", (vm, a) -> {
             Pam.Anims anims = Pam.Anims.INSTANCE;
             if (anims != null) anims.clone_(arg(a, 0, -1), arg(a, 1, -1), LuaVM.tostr(a.length > 2 ? a[2] : null));
             return new Object[0];
         });
-        reg(sexy, "ResetPopAnim", (vm, a) -> {
+        regSelf(sexy, "ResetPopAnim", (vm, a) -> {
             Pam.Anims anims = Pam.Anims.INSTANCE;
             if (anims != null) { Pam.Inst i = anims.get(arg(a, 0, -1)); if (i != null) i.reset(); }
             return new Object[0];
         });
-        reg(sexy, "PlayPopAnim", (vm, a) -> {
+        regSelf(sexy, "PlayPopAnim", (vm, a) -> {
             Pam.Anims anims = Pam.Anims.INSTANCE;
-            if (anims != null) anims.play(arg(a, 0, -1), LuaVM.tostr(a.length > 1 ? a[1] : null));
+            // PlayPopAnim(frame, animId): the animation label comes first
+            if (anims != null) anims.play(arg(a, 1, -1), LuaVM.tostr(a.length > 0 ? a[0] : null));
             return new Object[0];
         });
-        reg(sexy, "UpdatePopAnim", (vm, a) -> {
+        regSelf(sexy, "UpdatePopAnim", (vm, a) -> {
             Pam.Anims anims = Pam.Anims.INSTANCE;
             if (anims != null) anims.update(arg(a, 0, -1));
             return new Object[0];
         });
-        reg(sexy, "DrawPopAnim", (vm, a) -> {
+        regSelf(sexy, "DrawPopAnim", (vm, a) -> {
             Pam.Anims anims = Pam.Anims.INSTANCE;
             if (anims != null)
-                anims.draw(arg(a, 1, -1), arg(a, 0, 0) + arg(a, 2, 0), arg(a, 3, 0));
+                // DrawPopAnim(g, animId, x, y)
+                anims.draw(arg(a, 1, -1), arg(a, 2, 0), arg(a, 3, 0));
             return new Object[0];
         });
-        reg(sexy, "SetPopAnimColor", (vm, a) -> {
+        regSelf(sexy, "SetPopAnimColor", (vm, a) -> {
             Pam.Anims anims = Pam.Anims.INSTANCE;
             Pam.Inst i = anims == null ? null : anims.get(arg(a, 0, -1));
             if (i != null && a.length > 1) {
@@ -109,27 +121,76 @@ public final class HostLib {
             }
             return new Object[0];
         });
-        reg(sexy, "DeletePopAnim", (vm, a) -> {
+        regSelf(sexy, "DeletePopAnim", (vm, a) -> {
             Pam.Anims anims = Pam.Anims.INSTANCE;
             if (anims != null) anims.delete(arg(a, 0, -1));
             return new Object[0];
         });
-        reg(sexy, "ChangePopAnimCallback", (vm, a) -> {
+        regSelf(sexy, "ChangePopAnimCallback", (vm, a) -> {
             Pam.Anims anims = Pam.Anims.INSTANCE;
             Pam.Inst i = anims == null ? null : anims.get(arg(a, 0, -1));
             if (i != null) i.callback = LuaVM.tostr(a.length > 1 ? a[1] : null);
             return new Object[0];
         });
-        reg(sexy, "GetPopAnimFile", (vm, a) -> {
+        regSelf(sexy, "GetPopAnimFile", (vm, a) -> {
             Pam.Anims anims = Pam.Anims.INSTANCE;
             Pam.Inst i = anims == null ? null : anims.get(arg(a, 0, -1));
             return new Object[]{i == null ? null : i.file};
         });
-        reg(sexy, "GetPopAnimLabelFrame", (vm, a) -> {
+        regSelf(sexy, "GetPopAnimLabelFrame", (vm, a) -> {
             Pam.Anims anims = Pam.Anims.INSTANCE;
             Pam.Inst i = anims == null ? null : anims.get(arg(a, 0, -1));
             return new Object[]{i == null ? -1 : i.labelFrame(LuaVM.tostr(a.length > 1 ? a[1] : null))};
         });
+    }
+
+    /**
+     * The native half of a PAM-based creature class.
+     *
+     * <p>A creature's script half reads {@code self.mPAM} during its own {@code Init} (the PAM the
+     * creature animates with, its attack wrappers and its lore panel all use it), but never creates
+     * it: in the original the C++ {@code PAMBasedEnemy} base owns the animator and builds it from the
+     * class' own data. The class declares that data with {@code GetInitialChapterResources}, whose
+     * {@code .pam} entry is the animation, so every class that brings such a resource gets its
+     * animator the moment its script is loaded.
+     */
+    private static void prepareCreatureClasses(LuaVM vm) {
+        Pam.Anims anims = Pam.Anims.INSTANCE;
+        if (anims == null) return;
+        Object animatorClass = vm.globals.get("PAMAnimator");
+        if (!(animatorClass instanceof LuaTable)) return;
+        for (Object key : vm.globals.keys()) {
+            if (!(key instanceof String)) continue;
+            Object value = vm.globals.get(key);
+            if (!(value instanceof LuaTable)) continue;
+            LuaTable cls = (LuaTable) value;
+            if (cls.get("mPAM") != null) continue;
+            Object declared = cls.get("GetInitialChapterResources");
+            if (!(declared instanceof LuaFunction)) continue;
+            Object[] returned;
+            try {
+                returned = vm.call(declared, cls);
+            } catch (RuntimeException e) {
+                continue;
+            }
+            Object list = returned.length > 0 ? returned[0] : null;
+            int n = list instanceof LuaTable ? ((LuaTable) list).length() : 0;
+            for (int i = 0; i < n; i++) {
+                Object r = ((LuaTable) list).get(i);
+                if (!(r instanceof String)) continue;
+                String file = (String) r;
+                if (!file.toLowerCase().endsWith(".pam")) continue;
+                Object ctor = vm.index(animatorClass, "new");
+                if (!(ctor instanceof LuaFunction)) continue;
+                Object animator = LuaVM.first(vm.call(ctor, animatorClass, file));
+                if (animator != null) {
+                    cls.put("mPAM", animator);
+                    if (System.getenv("BW_DEBUG") != null)
+                        System.out.println("[native] " + key + ".mPAM <- " + file);
+                    break;
+                }
+            }
+        }
     }
 
     private static int arg(Object[] a, int i, int def) {
@@ -144,6 +205,9 @@ public final class HostLib {
 
     public void install(LuaVM vm) {
         LuaTable g = vm.globals;
+        // the C++ base classes create their animator when the class is registered, before the game
+        // ever constructs an instance; do the same for every creature class a script brings in
+        bw.lua.StdLib.dofileHook = HostLib::prepareCreatureClasses;
 
         // ---- constants the scripts read
         LuaTable keyCode = new LuaTable();
@@ -161,22 +225,22 @@ public final class HostLib {
 
         // ---- sexy.*
         LuaTable sexy = new LuaTable();
-        reg(sexy, "GetFilesInDirectory", (v, a) -> getFilesInDirectory(LuaVM.tostr(a.length > 0 ? a[0] : "*")));
-        reg(sexy, "StrLess", (v, a) -> new Object[]{LuaVM.tostr(a[0]).compareToIgnoreCase(LuaVM.tostr(a[1])) < 0});
+        regSelf(sexy, "GetFilesInDirectory", (v, a) -> getFilesInDirectory(LuaVM.tostr(a.length > 0 ? a[0] : "*")));
+        regSelf(sexy, "StrLess", (v, a) -> new Object[]{LuaVM.tostr(a[0]).compareToIgnoreCase(LuaVM.tostr(a[1])) < 0});
         // the original binding is an integer RNG: scripts do `pool[NextRand() % #pool]`, which needs an
         // integer key. Float results index nothing and quietly yield nil.
-        reg(sexy, "NextRand", (v, a) -> new Object[]{java.util.concurrent.ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE)});
+        regSelf(sexy, "NextRand", (v, a) -> new Object[]{java.util.concurrent.ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE)});
         // {xOff, yOff, width, height} of the opaque part of an image (chapter hit areas, map checks)
-        reg(sexy, "GetOffsetRectFromImage", (v, a) -> {
+        regSelf(sexy, "GetOffsetRectFromImage", (v, a) -> {
             ImageRes im = ImageRes.of(a.length > 0 ? a[0] : null);
             if (im == null) return new Object[]{0, 0, 0, 0};
             int[] r = im.offsetRect();
             return new Object[]{r[0], r[1], r[2], r[3]};
         });
-        reg(sexy, "NumToCommaStr", (v, a) -> new Object[]{String.format("%,d", (long) ((Number) LuaVM.toNumber(a[0])).doubleValue())});
-        reg(sexy, "PrintWarning", (v, a) -> new Object[0]);
-        reg(sexy, "DoHandCursor", (v, a) -> { cursor = CURSOR_HAND; return new Object[0]; });
-        reg(sexy, "DoPointerCursor", (v, a) -> { cursor = CURSOR_ARROW; return new Object[0]; });
+        regSelf(sexy, "NumToCommaStr", (v, a) -> new Object[]{String.format("%,d", (long) ((Number) LuaVM.toNumber(a[0])).doubleValue())});
+        regSelf(sexy, "PrintWarning", (v, a) -> new Object[0]);
+        regSelf(sexy, "DoHandCursor", (v, a) -> { cursor = CURSOR_HAND; return new Object[0]; });
+        regSelf(sexy, "DoPointerCursor", (v, a) -> { cursor = CURSOR_ARROW; return new Object[0]; });
         for (String s : new String[]{"DebugMsgBox", "SetMouseVisible",
                 "DoCurtainTransition", "DoZoom", "PlaySample", "StopSample", "PlaySong", "FadeOutSample"}) {
             stub(sexy, s, "sexy");

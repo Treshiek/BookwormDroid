@@ -598,6 +598,18 @@ public final class LuaVM {
         return x.equals(y);
     }
 
+    /** BW_DEBUG: names the values involved in a failed comparison */
+    private static String dbg(Object x, Object y) {
+        if (System.getenv("BW_DEBUG") == null) return "";
+        StringBuilder sb = new StringBuilder(" [");
+        for (Object o : new Object[]{x, y}) {
+            if (o instanceof Closure) sb.append("closure ").append(((Closure) o).p.source).append(':')
+                    .append(((Closure) o).p.lineDefined).append(' ');
+            else sb.append(o).append(' ');
+        }
+        return sb.append(']').toString();
+    }
+
     public boolean lessThan(Object x, Object y) {
         if (x instanceof Integer && y instanceof Integer) return (Integer) x < (Integer) y;
         if ((x instanceof Integer || x instanceof Double) && (y instanceof Integer || y instanceof Double))
@@ -606,7 +618,7 @@ public final class LuaVM {
         Object h = metaGet(x, "__lt");
         if (h == null) h = metaGet(y, "__lt");
         if (h != null) return truthy(first(call(h, x, y)));
-        throw new LuaError("attempt to compare " + typeName(x) + " with " + typeName(y));
+        throw new LuaError("attempt to compare " + typeName(x) + " with " + typeName(y) + dbg(x, y));
     }
 
     public boolean lessEqual(Object x, Object y) {
@@ -620,6 +632,6 @@ public final class LuaVM {
         h = metaGet(y, "__lt");
         if (h == null) h = metaGet(x, "__lt");
         if (h != null) return !truthy(first(call(h, y, x)));
-        throw new LuaError("attempt to compare " + typeName(x) + " with " + typeName(y));
+        throw new LuaError("attempt to compare " + typeName(x) + " with " + typeName(y) + dbg(x, y));
     }
 }

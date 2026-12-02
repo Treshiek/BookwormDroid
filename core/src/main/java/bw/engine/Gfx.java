@@ -56,6 +56,7 @@ public final class Gfx implements LuaObject {
             case "SetColorizeImages": colorize = truthy(a, 0); return NONE;
             case "GetColorizeImages": return new Object[]{colorize};
             case "SetDrawMode": drawMode = num(a, 0, 0); return NONE;
+            case "Clear": java.util.Arrays.fill(target.px, 0); target.resetClip(); return NONE;
             case "GetDrawMode": return new Object[]{drawMode};
             case "FillRect": {
                 if (a.length >= 5) target.fillRect(x(num(a, 0, 0)), y(num(a, 1, 0)), num(a, 2, 0), num(a, 3, 0), color());
@@ -186,7 +187,16 @@ public final class Gfx implements LuaObject {
         target.blit(im.px, im.w, im.h, r[0], r[1], r[2], r[3], x(dx), y(dy), drawMode, true, cr, cg, cb, ca);
     }
 
+    /** BW_TRACE=1: the first frames' image list, to see what the screen is actually made of */
+    public static final boolean TRACE = System.getenv("BW_TRACE") != null;
+    public static int traceBudget;
+
     private void drawImage(ImageRes im, int cel, int dx, int dy) {
+        if (TRACE && traceBudget > 0) {
+            traceBudget--;
+            System.out.println("[draw] " + im.name + " cel=" + cel + " at " + dx + "," + dy
+                    + " size=" + im.w + "x" + im.h + " alpha=" + alphaOf(im) + " colorize=" + colorize);
+        }
         im.ensure();
         int[] r = im.celRect(cel);
         target.blit(im.px, im.w, im.h, r[0], r[1], r[2], r[3], x(dx), y(dy), drawMode, colorize, cr, cg, cb, alphaOf(im));

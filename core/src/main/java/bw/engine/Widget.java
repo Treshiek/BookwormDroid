@@ -26,6 +26,9 @@ public final class Widget implements LuaObject {
     /** the Widget::State value the screen's scripts read with GetState() and drive with SetState() */
     public int state;
 
+    /** overlay callbacks the widget draws over itself (AddOverlayCallback), as "Global:Method" */
+    public final java.util.List<String> overlays = new java.util.ArrayList<>();
+
     /** child buttons, keyed by the enum handle the scripts pass (ButtonId_*) */
     public final Map<Object, Button> buttons = new LinkedHashMap<>();
 
@@ -180,7 +183,11 @@ public final class Widget implements LuaObject {
     @Override
     public Object index(Object key) {
         if (!(key instanceof String)) return null;
-        LuaFunction fn = method((String) key);
+        // "mFoo" is a data member of the native object, not a method: a miss has to read as nil so
+        // the scripts' "== nil" tests work, instead of handing back a stub that never runs
+        String name = (String) key;
+        if (name.length() > 1 && name.charAt(0) == 'm' && Character.isUpperCase(name.charAt(1))) return null;
+        LuaFunction fn = method(name);
         // the scripts call host methods with ':' like their own, so the object arrives first
         return (LuaFunction) (vm, a) -> fn.call(vm, a.length > 0 && a[0] == this
                 ? java.util.Arrays.copyOfRange(a, 1, a.length) : a);
@@ -196,6 +203,14 @@ public final class Widget implements LuaObject {
             case "GetId": case "GetID": return (LuaFunction) (vm, a) -> new Object[]{id};
             // a Lua widget asks its native object for the widget it wraps (DProps.WidgetCreated)
             case "GetWidget": return (LuaFunction) (vm, a) -> new Object[]{this};
+            case "AddOverlayCallback": return (LuaFunction) (vm, a) -> {
+                if (a.length > 0) overlays.add(LuaVM.tostr(a[0]));
+                return NO;
+            };
+            case "RemoveOverlayCallback": return (LuaFunction) (vm, a) -> {
+                if (a.length > 0) overlays.remove(LuaVM.tostr(a[0]));
+                return NO;
+            };
             case "DisableContinueButton": return (LuaFunction) (vm, a) -> { disableContinueButton(); return NO; };
             case "ButtonDepress": return (LuaFunction) (vm, a) -> {
                 Button b = button(a);

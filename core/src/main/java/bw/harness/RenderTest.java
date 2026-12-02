@@ -151,6 +151,8 @@ public final class RenderTest {
             loop.runFor(100);
             live.mouseUp(ex, ey);
         }
+        bw.engine.Gfx.traceBudget = 0;
+        bw.engine.Pam.Anims.traceBudget = 260;
         loop.runFor(1500);
         capture(surface, new File(outDir, tag + "battle-a.png"));
         System.out.println("battle frame A (" + loop.updates() + " updates): " + battleState(vm, battle));
@@ -273,22 +275,45 @@ public final class RenderTest {
     }
 
     /** what the battle engine is doing: its widget state and whether it got a stage/board up */
+    /** what the battle engine is doing: its state machine, stage, combatants and cutscene flags */
     private static String battleState(LuaVM vm, BattleScreen[] battle) {
         if (battle[0] == null) return "no battle screen (transition never ran)";
         Object e = battle[0].engine();
         StringBuilder sb = new StringBuilder();
         sb.append("widgetState=").append(battle[0].widget().state);
-        sb.append(" rounds=").append(num(vm.globals.get("mRounds")));
-        sb.append(" stage=").append(num(vm.globals.get("mStageNum")));
-        sb.append(" book=").append(num(vm.globals.get("mBookNum")));
-        sb.append(" enemies=").append(num(vm.globals.get("mEnemyPtr")));
-        Object arena = vm.globals.get("mArena");
-        if (arena instanceof LuaTable) {
-            sb.append(" arena=").append(vm.index(arena, "mName"));
-            sb.append(" grid=").append(vm.index(arena, "mGridW")).append('x').append(vm.index(arena, "mGridH"));
+        for (String f : new String[]{"mState", "mStageNum", "mRounds", "mPlayingCutScene", "mCurrentCutScene",
+                "mPlayerPtr", "mArena", "mEnemies", "mBoard"}) {
+            Object v = vm.index(e, f);
+            if (v == null) v = vm.globals.get(f);
+            if (v instanceof LuaTable) sb.append(' ').append(f).append("=table");
+            else sb.append(' ').append(f).append('=').append(v);
         }
-        Object cursor = vm.globals.get("mPlayerPtr");
-        if (cursor instanceof LuaTable) sb.append(" player=").append(vm.index(cursor, "mName"));
+        Object arena = vm.index(e, "mArena");
+        if (arena instanceof LuaTable) {
+            LuaTable a = (LuaTable) arena;
+            sb.append(" [arena name=").append(a.get("mName"))
+              .append(" FGPAM=").append(a.get("mFGPAM") == null ? "nil" : a.get("mFGPAM").getClass().getSimpleName())
+              .append(" MGPAM=").append(a.get("mMGPAM") == null ? "nil" : a.get("mMGPAM").getClass().getSimpleName())
+              .append(" scrolled=").append(a.get("mScrolledAmount"))
+              .append(" scrolling=").append(a.get("mIsScrolling"))
+              .append(" dirty=").append(a.get("mCacheDirty")).append(" delay=").append(a.get("mCacheDelay"))
+              .append(" anims=").append(a.get("mNumAnims"));
+            Object fg = a.get("mFGPAM");
+            if (fg instanceof LuaTable) {
+                LuaTable f = (LuaTable) fg;
+                sb.append(" FG[id=").append(f.get("mAnimId")).append(" file=").append(f.get("mFilename"))
+                  .append(" isPam=").append(f.get("IS_PAM_ANIM")).append(" done=").append(f.get("mDone")).append(']');
+            }
+            sb.append(']');
+        }
+        sb.append(" [cacheDirty=").append(vm.globals.get("mCacheDirty"))
+          .append(" cacheDelay=").append(vm.globals.get("mCacheDelay"))
+          .append(" pamDraws=").append(bw.engine.Pam.Anims.INSTANCE == null ? -1 : bw.engine.Pam.Anims.INSTANCE.drawCalls).append(']');
+        Object en = vm.index(e, "mEnemies");
+        if (en instanceof LuaTable) sb.append(" enemies#=").append(((LuaTable) en).length());
+        Object p = vm.index(e, "mPlayerPtr");
+        if (p instanceof LuaTable) sb.append(" player=").append(vm.index(p, "mName"))
+                .append(" hp=").append(vm.index(p, "mHealth"));
         return sb.toString();
     }
 

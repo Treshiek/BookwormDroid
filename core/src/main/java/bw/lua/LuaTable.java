@@ -3,6 +3,7 @@ package bw.lua;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -21,12 +22,20 @@ public final class LuaTable {
 
     /** normalized key -> value, in insertion order so iteration is stable */
     private final LinkedHashMap<Object, Object> map = new LinkedHashMap<>();
+    /** iteration order, rebuilt whenever the key set changes */
+    private List<Object> order;
+
     /** normalized key -> the spelling the key was first stored with */
     private final HashMap<Object, Object> display = new HashMap<>();
 
     private static Object norm(Object k) {
         if (k instanceof String) return ((String) k).toLowerCase();
         if (k instanceof Character) return ((Character) k).toString().toLowerCase();
+        // Lua has one number type: t[3] and t[3.0] are the same slot, and #t has to see both
+        if (k instanceof Double || k instanceof Float) {
+            double d = ((Number) k).doubleValue();
+            if (d == Math.rint(d) && Math.abs(d) < 2.1e9) return (int) d;
+        }
         return k;
     }
 
@@ -39,11 +48,13 @@ public final class LuaTable {
         if (k == null) throw new LuaError("table index is nil");
         Object n = norm(k);
         if (v == null) {
-            map.remove(n);
+            if (map.remove(n) == null) return;
             display.remove(n);
+            order = null;
         } else {
-            map.put(n, v);
+            boolean isNew = map.put(n, v) == null;
             display.putIfAbsent(n, k);
+            if (isNew) order = null;
         }
     }
 
@@ -57,15 +68,35 @@ public final class LuaTable {
 
     public int size() { return map.size(); }
 
-    /** {@code next(t, k)}: the following key/value pair, or null at the end. */
+    /**
+     * {@code next(t, k)}: the following key/value pair, or null at the end. Integer keys come first
+     * in ascending order, then the rest in insertion order - the layout the game's own tables
+     * assume ({@code common.FirstAvailableIndex} walks {@code pairs} and expects 0,1,2,... up front).
+     */
     public Object[] next(Object k) {
-        boolean take = k == null;
+        List<Object> order = orderedKeys();
         Object n = k == null ? null : norm(k);
-        for (Map.Entry<Object, Object> e : map.entrySet()) {
-            if (take) return new Object[]{display.get(e.getKey()), e.getValue()};
-            if (e.getKey().equals(n)) take = true;
+        int i = 0;
+        if (n != null) {
+            i = order.indexOf(n) + 1;
+            if (i == 0) return null;
         }
-        return null;
+        if (i >= order.size()) return null;
+        Object key = order.get(i);
+        return new Object[]{display.containsKey(key) ? display.get(key) : key, map.get(key)};
+    }
+
+    /** map keys with the integer part sorted ahead of the string part; cached until it changes */
+    private List<Object> orderedKeys() {
+        if (order == null) {
+            order = new ArrayList<>(map.keySet());
+            order.sort((a, b) -> {
+                boolean ai = a instanceof Integer, bi = b instanceof Integer;
+                if (ai && bi) return Integer.compare((Integer) a, (Integer) b);
+                return ai ? -1 : bi ? 1 : 0;
+            });
+        }
+        return order;
     }
 
     /** raw key list (original spellings), used by the host for diagnostics. */

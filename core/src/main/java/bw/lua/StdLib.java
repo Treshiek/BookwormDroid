@@ -19,6 +19,9 @@ public final class StdLib {
     }
 
     static Object[] ret(Object... v) { return v; }
+
+    /** called after every dofile(): the host halves a class expects to exist before it is used */
+    public static java.util.function.Consumer<LuaVM> dofileHook;
     static final Object[] NONE = new Object[0];
 
     static Object arg(Object[] a, int i) { return i < a.length ? a[i] : null; }
@@ -133,7 +136,11 @@ public final class StdLib {
             String name = str(a, 0, "dofile");
             byte[] chunk = chunkLoader.apply(name);
             if (chunk == null) throw new LuaError("cannot open " + name);
-            return v.load(chunk).call(v, new Object[0]);
+            Object[] r = v.load(chunk).call(v, new Object[0]);
+            // a script that just defined a class may need the native half of that class to exist
+            // before the game constructs an instance (the C++ base classes do this at load time)
+            if (dofileHook != null) dofileHook.accept(v);
+            return r;
         });
         reg(g, "loadstring", (v, a) -> {
             try { return ret(LuaEval.compile(v, str(a, 0, "loadstring"))); }

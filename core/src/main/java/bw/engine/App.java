@@ -86,6 +86,20 @@ public final class App implements LuaObject {
             case "GetButtonW": return (LuaFunction) (vm, a) -> new Object[]{button(num(a, 0), 2)};
             case "IsKeyDown": return (LuaFunction) (vm, a) -> new Object[]{false};
             case "RegisterObject": case "UnregisterObject": return (LuaFunction) (vm, a) -> new Object[0];
+            // the port decodes chapter art synchronously, so the load is already done when the book
+            // asks: answering true lets it go straight on to the stage instead of waiting for a
+            // callback the original app fired when its loader finished
+            case "StartLoadChapterResources": return (LuaFunction) (vm, a) -> new Object[]{Boolean.TRUE};
+            // dismisses the chapter's opening cut scene and hands control to the battle engine
+            case "CloseCutScene": return (LuaFunction) (vm, a) -> {
+                Object eng = vm.globals.get("gBattleEngine");
+                if (eng instanceof LuaTable) {
+                    ((LuaTable) eng).put("mPlayingCutScene", false);
+                    ((LuaTable) eng).put("mCurrentCutScene", null);
+                }
+                return new Object[0];
+            };
+            case "CanShowTilePips": return (LuaFunction) (vm, a) -> new Object[]{Boolean.TRUE};
             case "GetState": return (LuaFunction) (vm, a) -> new Object[]{state};
             case "SetState": return (LuaFunction) (vm, a) -> { state = a.length > 0 ? a[0] : null; return new Object[0]; };
             case "Draw": return (LuaFunction) (vm, a) -> new Object[0];

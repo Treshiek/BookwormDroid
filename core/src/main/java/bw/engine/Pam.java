@@ -350,6 +350,9 @@ public final class Pam {
             return false;
         }
 
+        private final java.util.Set<String> missing = new java.util.HashSet<>();
+        private boolean firstDraw = true;
+
         /** draws the stage at (x, y); the animation canvas' origin is the draw point */
         public void draw(Gfx g, Surface target, Resources res, int x, int y) {
             for (Object[] e : stage) {
@@ -358,8 +361,19 @@ public final class Pam {
                 Img im = pam.images[resource];
                 ImageRes img = res.imageByPath("images/pam/images/" + im.name);
                 if (img == null) img = res.image(im.name);
-                if (img == null) continue;
+                if (img == null) {
+                    if (System.getenv("BW_TRACE") != null && missing.add(im.name))
+                        System.out.println("[pam] missing image " + im.name);
+                    continue;
+                }
                 img.ensure();
+                if (System.getenv("BW_TRACE") != null && firstDraw) {
+                    firstDraw = false;
+                    int opaque = 0;
+                    for (int q = 0; q < img.px.length; q++) if ((img.px[q] >>> 24) != 0) opaque++;
+                    System.out.println("[pam] img '" + im.name + "' -> '" + img.name + "' " + img.w + "x" + img.h
+                            + " opaque=" + opaque + "/" + img.px.length + " cols=" + img.cols + " rows=" + img.rows);
+                }
                 double[] m = (double[]) e[1];
                 int[] src = (int[]) e[2];
                 int[] col = (int[]) e[3];
@@ -441,6 +455,8 @@ public final class Pam {
         public void delete(int id) { insts.remove(id); }
 
         public void play(int id, String label) {
+            if (System.getenv("BW_DEBUG") != null) System.out.println("[pam] play id=" + id + " label=" + label
+                    + " known=" + (insts.containsKey(id)));
             Inst i = insts.get(id);
             if (i != null) i.play(label);
         }
@@ -462,10 +478,28 @@ public final class Pam {
             }
         }
 
+        /** BW_TRACE: the next animator draws, to see what the battle PAMs put on screen */
+        public static int traceBudget;
+
         public void draw(int id, int x, int y) {
             Inst i = insts.get(id);
             if (i == null) return;
             drawCalls++;
+            if (traceBudget > 0) {
+                traceBudget--;
+                StringBuilder sb = new StringBuilder("[pam] file=" + i.file + " sprites=" + i.pam.sprites.length
+                        + " main=" + (i.pam.main == null ? "nil" : i.pam.main.frames.length + "f")
+                        + " id=" + id + " at " + x + "," + y
+                        + " frame=" + i.frame + " stage=" + i.stage.size());
+                for (Object[] e : i.stage) {
+                    int res = (Integer) e[0];
+                    if (res < 0 || res >= i.pam.images.length) continue;
+                    double[] m = (double[]) e[1];
+                    sb.append(" [").append(i.pam.images[res].name).append(" src=").append(java.util.Arrays.toString((int[]) e[2]))
+                      .append(" pos=").append(Math.round(m[4])).append(',').append(Math.round(m[5])).append(']');
+                }
+                System.out.println(sb);
+            }
             i.draw(gfx, target, res, x, y);
         }
     }

@@ -45,6 +45,23 @@ public final class Resources {
             if (!k.startsWith("properties/") || !k.endsWith(".xml")) continue;
             r.parseManifest(new String(e.getValue(), java.nio.charset.StandardCharsets.ISO_8859_1));
         }
+        if (System.getenv("BW_TRACE") != null) {
+            int n = 0;
+            for (Map.Entry<String, Entry> e : r.images.entrySet()) {
+                if (!e.getKey().toLowerCase().contains("shadow")) continue;
+                System.out.println("[res] entry " + e.getKey() + " -> " + e.getValue().path);
+                if (++n >= 6) break;
+            }
+            System.out.println("[res] images=" + r.images.size());
+            int m = 0;
+            for (String k : r.files.keySet()) {
+                String lk = k.replace('\\', '/').toLowerCase();
+                if (!lk.contains("pam/")) continue;
+                if (!(lk.contains("shadow") || lk.endsWith(".jpg"))) continue;
+                System.out.println("[res] file " + k);
+                if (++m >= 8) break;
+            }
+        }
         return r;
     }
 
@@ -122,6 +139,16 @@ public final class Resources {
                 return img;
             }
         }
+        // PAM part images are not in the image manifest: they are plain files in the pak, so the
+        // path itself is the resource (images/pam/images/<part>.jpg next to a _.gif mask)
+        String full = path.replace('\\', '/').toLowerCase();
+        if (!fileExists(p) && fileExists(full)) p = full;
+        if (fileExists(p)) {
+            final String filePath = p;
+            ImageRes img = new ImageRes(path, 1, () -> loadPixels(filePath));
+            imageCache.put(key, img);
+            return img;
+        }
         return null;
     }
 
@@ -154,8 +181,11 @@ public final class Resources {
             }
             return img;
         }
+        if (System.getenv("BW_TRACE") != null && miss.add(path)) System.out.println("[res] no file for '" + path + "'");
         return null;
     }
+
+    private final java.util.Set<String> miss = new java.util.HashSet<>();
 
     /** turns a font atlas mask (white glyphs on black) into white pixels with coverage alpha */
     private static void toAlphaMask(Decoder.Image img) {
@@ -176,12 +206,21 @@ public final class Resources {
         }
     }
 
+    /** true when the pak holds an image file (any extension or its mask) at this path */
+    private boolean fileExists(String path) {
+        for (String ext : new String[]{".gif", ".png", ".jpg", ".jpeg", ".jp2"}) {
+            if (file(path + ext) != null) return true;
+        }
+        return false;
+    }
+
     private byte[] file(String path) {
         byte[] b = files.get(path);
         if (b != null) return b;
-        String lower = path.toLowerCase();
+        // pak entries are stored with backslashes ("pam\\images\\x.jpg"), manifests use slashes
+        String lower = path.replace('\\', '/').toLowerCase();
         for (Map.Entry<String, byte[]> e : files.entrySet()) {
-            if (e.getKey().toLowerCase().equals(lower)) return e.getValue();
+            if (e.getKey().replace('\\', '/').toLowerCase().equals(lower)) return e.getValue();
         }
         return null;
     }
