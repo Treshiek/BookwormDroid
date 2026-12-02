@@ -66,7 +66,152 @@ public final class BattleScreen implements GameLoop.Screen {
         // the arena's backdrop is cached into an offscreen image; the host marks it stale whenever
         // the stage the engine just built differs from what is cached
         callGlobal("mArena", "MarkCacheAsDirty");
+        // the grid the chapter is played on: the C++ board used to build these, so the host does
+        createTiles();
     }
+
+    /**
+     * Builds the letter grid. The original app's board created one native tile per cell, wrapped each
+     * in the script's own {@code Tile} class and registered it with the tile engine; the host does
+     * the same here, taking the geometry and the art from the data the scripts already published
+     * ({@code gTileWidth}/{@code gTileHeight}/{@code gTilesWide}/{@code gTilesHigh} and the tile
+     * image), so nothing here knows about a particular chapter.
+     */
+    private void createTiles() {
+        if (board == null) return;
+        loadModule("Tile", "tiles/Tile.lua");
+        Object tileClass = vm.globals.get("Tile");
+        Object ctor = tileClass instanceof LuaTable ? vm.index(tileClass, "new") : null;
+        if (!(ctor instanceof LuaFunction)) {
+            System.out.println("[battle] no Tile class: the grid cannot be built");
+            return;
+        }
+        int tw = intGlobal("gTileWidth", 50), th = intGlobal("gTileHeight", 50);
+        int cols = intGlobal("gTilesWide", 4), rows = intGlobal("gTilesHigh", 4);
+        int arenaHeight = intGlobal("gArenaHeight", 286);
+        int pad = 14;
+        int x0 = (surface.w - cols * tw) / 2;
+        int y0 = arenaHeight + pad;
+        // RegisterTile looks the script tile up from the native handle through the link table the
+        // app keeps, so the handle has to be linked before it is registered
+        Object linked = vm.globals.get("gLinkedObjectTable");
+        if (!(linked instanceof LuaTable)) {
+            linked = new LuaTable();
+            vm.globals.put("gLinkedObjectTable", linked);
+        }
+        board.grid = new Object[rows][cols];
+        for (int row = 0; row < rows; row++) {
+            for (int col = 0; col < cols; col++) {
+                int x = x0 + col * tw, y = y0 + row * th;
+                LuaTable handle = new LuaTable();
+                handle.fallback = new TileObj(row, col, x, y);
+                Object tile = LuaVM.first(vm.call(ctor, tileClass, handle));
+                if (!(tile instanceof LuaTable)) continue;
+                LuaTable t = (LuaTable) tile;
+                t.put("mX", (long) x);
+                t.put("mY", (long) y);
+                board.grid[row][col] = handle;
+                board.tiles.add(t);
+                // the tile starts out showing the board's tile art, before any letter is picked
+                Object anim = t.get("mBaseAnim");
+                Object basic = vm.globals.get("IMAGE_TILE_BASIC");
+                if (anim instanceof LuaTable && basic != null) callMethod(anim, "SetImage", basic);
+                char ch = letter(row, col);
+                handleOf(handle).letter = ch;
+                callMethod(t, "SetLetter", String.valueOf(ch));
+                t.put("mLetter", String.valueOf(ch));
+                ((LuaTable) linked).put(handle, t);
+                callGlobal("gTileEngine", "RegisterTile", handle);
+            }
+        }
+        if (System.getenv("BW_DEBUG") != null)
+            System.out.println("[battle] grid " + cols + "x" + rows + " at " + x0 + "," + y0
+                    + " tile=" + tw + "x" + th + " registered=" + board.tiles.size());
+    }
+
+    /**
+     * The tile's letter. The original board's letter bag was native; the port deals from the same
+     * alphabet the game's tiles use, with enough vowels on the grid for words to form.
+     */
+    private char letter(int row, int col) {
+        double r = random.nextDouble();
+        // shared vowels so the grid can form words: every third tile is a vowel
+        boolean vowel = (row * 4 + col) % 3 == 0;
+        String bag = vowel ? "AEIOU" : "BCDFGHKLMNPRSTWY";
+        return bag.charAt((int) (r * bag.length() % bag.length()));
+    }
+
+    private final java.util.Random random = new java.util.Random(1);
+
+    private int intGlobal(String name, int def) {
+        Number n = LuaVM.toNumber(vm.globals.get(name));
+        return n == null ? def : (int) n.doubleValue();
+    }
+
+    private Object callMethod(Object target, String name, Object... args) {
+        Object fn = vm.index(target, name);
+        if (!(fn instanceof LuaFunction)) return null;
+        Object[] all = new Object[args.length + 1];
+        all[0] = target;
+        System.arraycopy(args, 0, all, 1, args.length);
+        return LuaVM.first(vm.call(fn, all));
+    }
+
+    private static TileObj handleOf(Object handle) {
+        return handle instanceof LuaTable ? (TileObj) ((LuaTable) handle).fallback : null;
+    }
+
+    /**
+     * Draws the letter grid. The native board painted each tile into the surface it was handed at the
+     * tile's own coordinates, so the host does the same: the tile art then its letter, both from the
+     * data the tile object carries.
+     */
+    private void drawTiles() {
+        if (board == null || board.tiles.isEmpty()) return;
+        Object fontObject = vm.globals.get("FONT_TILE");
+        FontRes font = fontObject instanceof LuaTable && ((LuaTable) fontObject).fallback instanceof FontRes
+                ? (FontRes) ((LuaTable) fontObject).fallback : null;
+        LuaFunction drawImage = (LuaFunction) g.index("DrawImageCel");
+        LuaFunction setColor = (LuaFunction) g.index("SetColor");
+        java.util.List<Object[]> letters = new java.util.ArrayList<>();
+        // the grid is outside the arena's clip rectangle, which stays set after the arena draws
+        surface.resetClip();
+        int tw = intGlobal("gTileWidth", 50), th = intGlobal("gTileHeight", 50);
+        for (Object t : board.tiles) {
+            if (!(t instanceof LuaTable)) continue;
+            LuaTable tile = (LuaTable) t;
+            LuaTable handle = (LuaTable) tile.get("mCObj");
+            // the grid position is the native side's: the script tile keeps its own copy, which the
+            // board's update pass rewrites, so the cell is read from the tile object
+            TileObj cell = handle == null ? null : (TileObj) handle.fallback;
+            Number tx = LuaVM.toNumber(tile.get("mX")), ty = LuaVM.toNumber(tile.get("mY"));
+            int x = cell != null ? cell.x : tx == null ? 0 : tx.intValue();
+            int y = cell != null ? cell.y : ty == null ? 0 : ty.intValue();
+            Object anim = tile.get("mBaseAnim");
+            ImageRes img = ImageRes.of(anim instanceof LuaTable ? ((LuaTable) anim).get("mImage") : null);
+            if (img != null) {
+                img.ensure();
+                if (img.w > 0) {
+                    drawImage.call(vm, new Object[]{img, (double) x, (double) y, 0.0});
+                }
+            }
+            Object letter = tile.get("mLetter");
+            if (cell != null && cell.letter != 0) letter = String.valueOf(cell.letter);
+            if (font != null && letter != null) {
+                int w = font.width(vm, letter);
+                letters.add(new Object[]{letter, x + (tw - w) / 2, y + (th - font.ascent) / 2 - 6});
+            }
+        }
+        finishLetters(letters, setColor, font);
+    }
+
+    private void finishLetters(java.util.List<Object[]> letters, LuaFunction setColor, FontRes font) {
+        if (font == null) return;
+        setColor.call(vm, new Object[]{0.0, 0.0, 0.0, 255.0});
+        for (Object[] l : letters) font.draw(g, vm, l[0], (Integer) l[1], (Integer) l[2]);
+        setColor.call(vm, new Object[]{255.0, 255.0, 255.0, 255.0});
+    }
+
 
     /**
      * Hands the chosen chapter to the book the player picked. {@code Book:StartGame} is the
@@ -101,6 +246,18 @@ public final class BattleScreen implements GameLoop.Screen {
     }
 
     /** the chapter start's error, or null when the battle came up cleanly */
+    private boolean dumped;
+    private void dumpTile() {
+        if (dumped || board == null || board.tiles.isEmpty()) return;
+        dumped = true;
+        LuaTable t = (LuaTable) board.tiles.get(0);
+        System.out.println("[tile] letter=" + t.get("mLetter") + " lw=" + t.get("mLetterWidth")
+                + " la=" + t.get("mLetterAscent") + " img=" + t.get("mImage")
+                + " animImg=" + (t.get("mBaseAnim") instanceof LuaTable
+                        ? ((LuaTable) t.get("mBaseAnim")).get("mImage") : null)
+                + " ascentType=" + (t.get("mLetterAscent") == null ? "nil" : t.get("mLetterAscent").getClass().getSimpleName()));
+    }
+
     public String startError() {
         return startError;
     }
@@ -138,6 +295,7 @@ public final class BattleScreen implements GameLoop.Screen {
             callGlobal("gTileEngine", "Draw", g, Boolean.TRUE);
             callGlobal("gBattleEngine", "DrawCreaturesTopLayer", g);
             callDraw();
+            drawTiles();
             callGlobal("gBattleEngine", "DrawTopmostLayer", g);
             drawOverlays();
         } catch (RuntimeException e) {
@@ -163,6 +321,7 @@ public final class BattleScreen implements GameLoop.Screen {
                 } else System.out.println("[battle] rows=" + rows);
             }
         }
+        dumpTile();
         startError = where + ": " + e.getMessage();
         System.out.println("[battle] " + startError);
     }
@@ -237,6 +396,12 @@ public final class BattleScreen implements GameLoop.Screen {
      * below the grid), the board itself, then the engine's HUD draw and the board's overlays.
      */
     private void callDrawArena() {
+        if (System.getenv("BW_DEBUG") != null && draws < 6 && engine != null) {
+            Object arena = vm.index(engine, "mArena");
+            if (arena instanceof LuaTable)
+                System.out.println("[arena-cache] frame " + draws + " dirty=" + ((LuaTable) arena).get("mCacheDirty")
+                        + " delay=" + ((LuaTable) arena).get("mCacheDelay"));
+        }
         if (System.getenv("BW_DEBUG") != null && draws == 0)
             System.out.println("[battle] layers: bottom=" + (vm.index(engine, "DrawBottomLayer") != null)
                     + " creaturesMain=" + (vm.index(engine, "DrawCreaturesMainLayer") != null)

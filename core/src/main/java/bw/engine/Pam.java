@@ -438,6 +438,30 @@ public final class Pam {
             return pam;
         }
 
+        /**
+         * The animation slot a chapter resource entry belongs to. The book's own entries carry the
+         * animator's listener string rather than its id, so the slot is the first animator with that
+         * listener that has no PAM loaded yet.
+         */
+        public int claimSlot(LuaVM vm, String callback) {
+            Object cls = vm == null ? null : vm.globals.get("PAMAnimator");
+            Object map = cls instanceof LuaTable ? vm.index(cls, "mAnimMap") : null;
+            if (!(map instanceof LuaTable)) return -1;
+            LuaTable animMap = (LuaTable) map;
+            int best = -1;
+            for (Object key : animMap.keys()) {
+                Number k = LuaVM.toNumber(key);
+                if (k == null) continue;
+                int id = k.intValue();
+                if (insts.containsKey(id)) continue;
+                Object anim = animMap.get(key);
+                if (!(anim instanceof LuaTable)) continue;
+                if (callback != null && !callback.equals(((LuaTable) anim).get("mCallbackFuncStr"))) continue;
+                if (best < 0 || id < best) best = id;
+            }
+            return best;
+        }
+
         public void loadFile(String file, String cb, int id) {
             Pam pam = load(file);
             Inst inst = new Inst(pam, file, id, cb);
@@ -480,6 +504,40 @@ public final class Pam {
 
         /** BW_TRACE: the next animator draws, to see what the battle PAMs put on screen */
         public static int traceBudget;
+
+        /**
+         * Draws an animator into the surface the script's first argument addresses. The scripts pass
+         * whatever graphics object they were handed - the screen, a widget's, or an offscreen image's
+         * (the arena caches its backdrop that way) - so the draw has to follow it rather than always
+         * painting the frame.
+         */
+        public void draw(Object graphics, int id, int x, int y) {
+            Inst i = insts.get(id);
+            if (i == null) return;
+            Surface to = surfaceOf(graphics);
+            if (to != null && to != target) {
+                Gfx into = new Gfx(to);
+                drawInto(i, into, to, x, y);
+                return;
+            }
+            draw(id, x, y);
+        }
+
+        private static Surface surfaceOf(Object graphics) {
+            if (graphics instanceof Gfx) return ((Gfx) graphics).target();
+            if (graphics instanceof LuaTable) {
+                Object f = ((LuaTable) graphics).fallback;
+                if (f instanceof Gfx) return ((Gfx) f).target();
+                if (f instanceof Surface) return (Surface) f;
+            }
+            if (graphics instanceof Surface) return (Surface) graphics;
+            return null;
+        }
+
+        private void drawInto(Inst i, Gfx into, Surface to, int x, int y) {
+            drawCalls++;
+            i.draw(into, to, res, x, y);
+        }
 
         public void draw(int id, int x, int y) {
             Inst i = insts.get(id);

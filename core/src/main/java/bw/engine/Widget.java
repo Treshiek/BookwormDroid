@@ -32,6 +32,12 @@ public final class Widget implements LuaObject {
     /** child buttons, keyed by the enum handle the scripts pass (ButtonId_*) */
     public final Map<Object, Button> buttons = new LinkedHashMap<>();
 
+    /** the letter grid the battle is played on: the native tiles, by row and column */
+    public Object[][] grid;
+    public final java.util.List<Object> tiles = new java.util.ArrayList<>();
+    /** the board's own switches the engine reads (DoingZoomEffect, the scramble button, pause) */
+    public boolean paused, zooming, scrambleVisible = true, scrambleDisabled;
+
     /** the mini-game arrows the screen adds around the map's chapters (RemoveMGButtons drops them) */
     private final java.util.List<Button> mgButtons = new java.util.ArrayList<>();
     private Resources resources;
@@ -270,6 +276,37 @@ public final class Widget implements LuaObject {
             case "SetChecked": return (LuaFunction) (vm, a) -> { checked = LuaVM.truthy(a.length > 0 ? a[0] : null); return NO; };
             case "GetChecked": return (LuaFunction) (vm, a) -> new Object[]{checked};
             case "GetParent": return (LuaFunction) (vm, a) -> new Object[0];
+            // ---- the letter grid: the native board owned these, the scripts address it as gBoard
+            case "GridGetTile": return (LuaFunction) (vm, a) -> {
+                int col = n(a, 0, -1), row = n(a, 1, -1);
+                if (grid == null || row < 0 || col < 0 || row >= grid.length || col >= grid[row].length)
+                    return new Object[]{null};
+                return new Object[]{grid[row][col]};
+            };
+            case "GetRandomizedTiles": return (LuaFunction) (vm, a) -> new Object[]{tileList(vm)};
+            case "GetRandomizedAdjacentTiles": return (LuaFunction) (vm, a) -> new Object[]{tileList(vm)};
+            case "DeselectAllTiles": return (LuaFunction) (vm, a) -> {
+                for (Object t : tiles) if (t instanceof bw.lua.LuaTable) ((bw.lua.LuaTable) t).put("mDisabled", Boolean.FALSE);
+                return NO;
+            };
+            case "IsPaused": return (LuaFunction) (vm, a) -> new Object[]{paused};
+            case "DoingZoomEffect": return (LuaFunction) (vm, a) -> new Object[]{zooming};
+            case "GetZoomValue": return (LuaFunction) (vm, a) -> new Object[]{1.0};
+            case "SetZoomCoords": case "DoZoom": return (LuaFunction) (vm, a) -> {
+                zooming = m.equals("DoZoom");
+                return NO;
+            };
+            case "SetScrambleVisible": return (LuaFunction) (vm, a) -> { scrambleVisible = LuaVM.truthy(a.length > 0 ? a[0] : null); return NO; };
+            case "SetScrambleDisabled": return (LuaFunction) (vm, a) -> { scrambleDisabled = LuaVM.truthy(a.length > 0 ? a[0] : null); return NO; };
+            case "Scramble": case "ScrambleUseNormalForDisabled": case "RehupMouse": case "AllowTooltips":
+            case "EnableTooltips": case "SetTMEnemyAttacking": case "SetAttackDisabled":
+            case "ChangeAttackBtnImage": case "SetAttackBtnPos": case "EnableAttackBtnPAM":
+            case "DisableAttackPAM": case "DoLevelUp": case "DisableAndHide": case "DrawArrowHintsAboveOverlay":
+                return (LuaFunction) (vm, a) -> NO;
+            case "CursorIsOverGrid": return (LuaFunction) (vm, a) -> new Object[]{false};
+            case "HasOverlays": return (LuaFunction) (vm, a) -> new Object[]{!overlays.isEmpty()};
+            case "GetWordTileSize": return (LuaFunction) (vm, a) -> new Object[]{0, 0};
+            case "ValidateWord": case "CheckIfWordStillValid": return (LuaFunction) (vm, a) -> new Object[]{Boolean.TRUE};
             case "GetState": return (LuaFunction) (vm, a) -> new Object[]{state};
             case "SetState": return (LuaFunction) (vm, a) -> { state = n(a, 0, state); return NO; };
             case "Draw": return (LuaFunction) (vm, a) -> {
@@ -291,6 +328,14 @@ public final class Widget implements LuaObject {
                 return (LuaFunction) (vm, a) -> NO;
             }
         }
+    }
+
+    /** the grid as the scripts iterate it: a plain array of the native tile handles */
+    private Object tileList(LuaVM vm) {
+        bw.lua.LuaTable t = new bw.lua.LuaTable();
+        for (int i = 0; i < tiles.size(); i++) t.put(Long.valueOf(i + 1), tiles.get(i));
+        t.put("n", Long.valueOf(tiles.size()));
+        return t;
     }
 
     private static int n(Object[] a, int i, int def) {

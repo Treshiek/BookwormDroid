@@ -95,6 +95,20 @@ public final class ImageRes implements LuaObject {
 
     @Override
     public Object index(Object key) {
+        Object raw = rawIndex(key);
+        if (!(raw instanceof LuaFunction)) return raw;
+        LuaFunction fn = (LuaFunction) raw;
+        // the scripts call these as methods (':'), so the image itself - or the Lua table wrapping
+        // it - arrives as the first argument
+        return (LuaFunction) (vm, a) -> fn.call(vm, a.length > 0 && isSelf(a[0])
+                ? java.util.Arrays.copyOfRange(a, 1, a.length) : a);
+    }
+
+    private boolean isSelf(Object o) {
+        return o == this || (o instanceof bw.lua.LuaTable && ((bw.lua.LuaTable) o).fallback == this);
+    }
+
+    private Object rawIndex(Object key) {
         if (!(key instanceof String)) return null;
         switch ((String) key) {
             case "Create": return (LuaFunction) (vm, a) -> { create(i(a, 0, w), i(a, 1, h)); return new Object[0]; };

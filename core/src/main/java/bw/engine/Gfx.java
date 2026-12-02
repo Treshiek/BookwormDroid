@@ -34,6 +34,21 @@ public final class Gfx implements LuaObject {
 
     public Surface target() { return target; }
 
+    /** the draw state the scripts push around their own drawing (translate to a tile, draw, pop) */
+    public void pushState() {
+        state.push(new int[]{cr, cg, cb, ca, tx, ty, colorize ? 1 : 0, drawMode});
+        fontState.push(font);
+    }
+
+    public void popState() {
+        int[] s = state.poll();
+        if (s != null) { cr = s[0]; cg = s[1]; cb = s[2]; ca = s[3]; tx = s[4]; ty = s[5]; colorize = s[6] != 0; drawMode = s[7]; }
+        font = fontState.poll();
+    }
+
+    public void translate(int dx, int dy) { tx += dx; ty += dy; }
+
+
     public void setFont(FontRes f) { this.font = f; }
 
     @Override

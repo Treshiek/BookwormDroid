@@ -89,7 +89,10 @@ public final class App implements LuaObject {
             // the port decodes chapter art synchronously, so the load is already done when the book
             // asks: answering true lets it go straight on to the stage instead of waiting for a
             // callback the original app fired when its loader finished
-            case "StartLoadChapterResources": return (LuaFunction) (vm, a) -> new Object[]{Boolean.TRUE};
+            case "StartLoadChapterResources": return (LuaFunction) (vm, a) -> {
+                loadChapterResources(vm, a);
+                return new Object[]{Boolean.TRUE};
+            };
             // dismisses the chapter's opening cut scene and hands control to the battle engine
             case "CloseCutScene": return (LuaFunction) (vm, a) -> {
                 Object eng = vm.globals.get("gBattleEngine");
@@ -120,6 +123,42 @@ public final class App implements LuaObject {
                 return (LuaFunction) (vm, a) -> new Object[0];
             }
         }
+    }
+
+    /**
+     * Starts the loads a chapter's resource list asks for. Entries are {mType, mString,
+     * mStrParameter, mIntParameter}: type 2 is a PAM bound to an animation slot, whose callback
+     * string is the animator's listener. The port decodes synchronously, so by the time this returns
+     * every animation the chapter needs is playable.
+     */
+    private void loadChapterResources(LuaVM vm, Object[] a) {
+        // the book passes a flag first and its resource list second
+        LuaTable entries = null;
+        for (Object arg : a) if (arg instanceof LuaTable) { entries = (LuaTable) arg; break; }
+        if (entries == null) return;
+        if (System.getenv("BW_DEBUG") != null)
+            System.out.println("[app] StartLoadChapterResources n=" + entries.get("n"));
+        Pam.Anims anims = Pam.Anims.INSTANCE;
+        for (int i = 1; ; i++) {
+            Object e = entries.get(Long.valueOf(i));
+            if (e == null) e = entries.get(i);
+            if (!(e instanceof LuaTable)) break;
+            LuaTable entry = (LuaTable) e;
+            int type = intOf(entry.get("mType"), -1);
+            if (type != 2) continue;
+            String file = LuaVM.tostr(entry.get("mString"));
+            String cb = LuaVM.tostr(entry.get("mStrParameter"));
+            int id = intOf(entry.get("mIntParameter"), -1);
+            if (id < 0) id = anims.claimSlot(vm, cb);
+            if (System.getenv("BW_DEBUG") != null)
+                System.out.println("[app] chapter pam " + file + " cb=" + cb + " id=" + id);
+            if (anims != null && id >= 0) anims.loadFile(file, cb, id);
+        }
+    }
+
+    private static int intOf(Object o, int def) {
+        Number n = LuaVM.toNumber(o);
+        return n == null ? def : (int) n.doubleValue();
     }
 
     /** a resource by id, or by the path the scripts pass with an optional variant name */

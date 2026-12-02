@@ -106,7 +106,7 @@ public final class HostLib {
             Pam.Anims anims = Pam.Anims.INSTANCE;
             if (anims != null)
                 // DrawPopAnim(g, animId, x, y)
-                anims.draw(arg(a, 1, -1), arg(a, 2, 0), arg(a, 3, 0));
+                anims.draw(a.length > 0 ? a[0] : null, arg(a, 1, -1), arg(a, 2, 0), arg(a, 3, 0));
             return new Object[0];
         });
         regSelf(sexy, "SetPopAnimColor", (vm, a) -> {

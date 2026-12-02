@@ -10,6 +10,7 @@ import bw.engine.Resources;
 import bw.engine.Surface;
 import bw.engine.Widget;
 import bw.lua.LuaError;
+import bw.lua.LuaTable;
 import bw.lua.LuaFunction;
 import bw.lua.LuaTable;
 import bw.lua.LuaVM;
@@ -152,7 +153,22 @@ public final class RenderTest {
             live.mouseUp(ex, ey);
         }
         bw.engine.Gfx.traceBudget = 0;
-        bw.engine.Pam.Anims.traceBudget = 260;
+        bw.engine.Pam.Anims.traceBudget = 0;
+
+        if (System.getenv("BW_DEBUG") != null) {
+            Object bmx = vm.globals.get("gBookManager");
+            Object bookx = bmx == null ? null : vm.index(bmx, "mSelectedBook");
+            if (bookx instanceof LuaTable) {
+                LuaTable b = (LuaTable) bookx;
+                StringBuilder sb = new StringBuilder("[book] ");
+                for (Object key : b.keys()) {
+                    Object v = b.get(key);
+                    if (v instanceof LuaTable) continue;
+                    sb.append(key).append('=').append(v).append(' ');
+                }
+                System.out.println(sb);
+            }
+        }
         loop.runFor(1500);
         capture(surface, new File(outDir, tag + "battle-a.png"));
         System.out.println("battle frame A (" + loop.updates() + " updates): " + battleState(vm, battle));
@@ -298,6 +314,20 @@ public final class RenderTest {
               .append(" scrolling=").append(a.get("mIsScrolling"))
               .append(" dirty=").append(a.get("mCacheDirty")).append(" delay=").append(a.get("mCacheDelay"))
               .append(" anims=").append(a.get("mNumAnims"));
+            if (System.getenv("BW_DEBUG") != null) {
+                StringBuilder gg = new StringBuilder("[grid] ");
+                for (String n : new String[]{"gTileWidth","gTileHeight","gTilesWide","gTilesHigh","gBoardX","gBoardY",
+                        "gArenaHeight","gAppWidth","gAppHeight","gTileSpacing","gBoardTop","gBoardLeft"})
+                    gg.append(n).append('=').append(vm.globals.get(n)).append(' ');
+                System.out.println(gg);
+                StringBuilder k = new StringBuilder();
+                for (Object key : a.keys()) {
+                    Object v = a.get(key);
+                    String vs = v instanceof String ? "'" + v + "'" : (v instanceof LuaTable ? "table" : String.valueOf(v));
+                    k.append(key).append('=').append(vs).append(' ');
+                }
+                System.out.println("[arena] " + k);
+            }
             Object fg = a.get("mFGPAM");
             if (fg instanceof LuaTable) {
                 LuaTable f = (LuaTable) fg;
