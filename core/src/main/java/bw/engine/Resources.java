@@ -108,7 +108,7 @@ public final class Resources {
         return img;
     }
 
-    /** decodes path.ext plus its alpha mask path_.ext, if present */
+    /** decodes path.ext plus its alpha mask path_<any ext>, if present */
     private Decoder.Image loadPixels(String path) {
         String[] exts = {".gif", ".png", ".jpg", ".jpeg", ".jp2"};
         for (String ext : exts) {
@@ -117,7 +117,14 @@ public final class Resources {
             Decoder.Image img = decoder.decode(data);
             if (img == null) { decodeFailures++; return null; }
             decodedImages++;
-            byte[] maskData = file(path + "_" + ext);
+            // the mask does not have to share the colour image's extension: the book art is a .jpg
+            // next to a '_.gif' mask (chapter icons, scenery), and that mask is what makes the
+            // sprites transparent instead of leaving their rectangle on the map
+            byte[] maskData = null;
+            for (String mext : exts) {
+                maskData = file(path + "_" + mext);
+                if (maskData != null) break;
+            }
             if (maskData != null) {
                 Decoder.Image mask = decoder.decode(maskData);
                 if (mask != null && mask.w == img.w && mask.h == img.h) applyMask(img, mask);
