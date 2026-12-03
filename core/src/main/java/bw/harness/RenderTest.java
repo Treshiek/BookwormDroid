@@ -411,7 +411,7 @@ public final class RenderTest {
         StringBuilder sb = new StringBuilder();
         sb.append("widgetState=").append(battle[0].widget().state);
         for (String f : new String[]{"mState", "mStageNum", "mRounds", "mPlayingCutScene", "mCurrentCutScene",
-                "mPlayerPtr", "mArena", "mEnemies", "mBoard"}) {
+                "mPlayerPtr", "mArena", "mEnemies", "mBoard", "mAttacker", "mDefender", "mWordSubmitted"}) {
             Object v = vm.index(e, f);
             if (v == null) v = vm.globals.get(f);
             if (v instanceof LuaTable) sb.append(' ').append(f).append("=table");
@@ -420,7 +420,9 @@ public final class RenderTest {
         Object arena = vm.index(e, "mArena");
         if (arena instanceof LuaTable) {
             LuaTable a = (LuaTable) arena;
-            sb.append(" [arena name=").append(a.get("mName"))
+            Object ep = vm.globals.get("mEnemyPtr"); if (ep==null) { Object e2=vm.index(battle[0].engine(),"mEnemyPtr"); if (e2 instanceof LuaTable) ep=e2; }
+        if (ep instanceof LuaTable) sb.append(" enemyHp=").append(((LuaTable)ep).get("mHealth")).append("/").append(((LuaTable)ep).get("mMaxHealth"));
+        sb.append(" [arena name=").append(a.get("mName"))
               .append(" FGPAM=").append(a.get("mFGPAM") == null ? "nil" : a.get("mFGPAM").getClass().getSimpleName())
               .append(" MGPAM=").append(a.get("mMGPAM") == null ? "nil" : a.get("mMGPAM").getClass().getSimpleName())
               .append(" scrolled=").append(a.get("mScrolledAmount"))

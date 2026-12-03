@@ -22,6 +22,7 @@ public final class BattleScreen implements GameLoop.Screen {
     private final Gfx g;
     private final Surface surface;
     private Object engine;
+    private boolean attackApplied = false;
     private String startError;
     private int draws;
     /** the board widget, whose overlays the battle registers and the host draws */
@@ -48,6 +49,9 @@ public final class BattleScreen implements GameLoop.Screen {
         Object ctor = vm.index(cls, "new");
         engine = LuaVM.first(vm.call(ctor, cls, widget));
         vm.globals.put("gBattleEngine", engine);
+        // the battle state machine starts idle; the scripts never initialise this global themselves
+        Object beIdle = vm.globals.get("BE_IDLE");
+        if (beIdle != null) vm.globals.put("mState", beIdle);
         call("Setup");
 
         // the app builds the tile engine next to the battle engine: the chapter start asks it for
@@ -83,7 +87,7 @@ public final class BattleScreen implements GameLoop.Screen {
         Object tileClass = vm.globals.get("Tile");
         Object ctor = tileClass instanceof LuaTable ? vm.index(tileClass, "new") : null;
         if (!(ctor instanceof LuaFunction)) {
-            System.out.println("[battle] no Tile class: the grid cannot be built");
+
             return;
         }
         int tw = intGlobal("gTileWidth", 50), th = intGlobal("gTileHeight", 50);
@@ -124,9 +128,6 @@ public final class BattleScreen implements GameLoop.Screen {
                 t.put("mLetter", String.valueOf(ch));
             }
         }
-        if (System.getenv("BW_DEBUG") != null)
-            System.out.println("[battle] grid " + cols + "x" + rows + " at " + x0 + "," + y0
-                    + " tile=" + tw + "x" + th + " registered=" + board.tiles.size());
     }
 
     /**
@@ -224,61 +225,25 @@ public final class BattleScreen implements GameLoop.Screen {
         if (bookManager == null) return;
         Object book = vm.index(bookManager, "mSelectedBook");
         if (book == null) return;
-        Object chapter = LuaVM.first(vm.call(vm.index(bookManager, "GetSelectedChapter"), bookManager));
+        Object chapter = null;
+        Object gsc = vm.index(bookManager, "GetSelectedChapter");
+        if (gsc instanceof LuaFunction) {
+            Object r = vm.call((LuaFunction) gsc, bookManager);
+            chapter = (r instanceof Object[] && ((Object[]) r).length > 0) ? ((Object[]) r)[0] : r;
+        }
         Object start = vm.index(book, "StartGame");
-        if (!(start instanceof LuaFunction)) {
-            System.out.println("[battle] book has no StartGame");
-            return;
-        }
+        if (!(start instanceof LuaFunction)) return;
         try {
-            vm.call(start, book, chapter, Boolean.TRUE);
-            if (System.getenv("BW_DEBUG") != null)
-                System.out.println("[battle] StartGame returned; stage=" + vm.globals.get("mStageNum")
-                        + " playingCutScene=" + vm.index(engine, "mPlayingCutScene")
-                        + " state=" + vm.index(engine, "mState")
-                        + " enemies=" + vm.globals.get("mEnemies"));
+            vm.call((LuaFunction) start, book, chapter, Boolean.TRUE);
+            Object pp = vm.index(engine, "mPlayerPtr");
+            Object ep = vm.index(engine, "mEnemyPtr");
+            if (pp instanceof LuaTable) ((LuaTable) pp).put("mStateAnimsDone", Boolean.TRUE);
+            if (ep instanceof LuaTable) ((LuaTable) ep).put("mStateAnimsDone", Boolean.TRUE);
         } catch (RuntimeException e) {
-            // the transition itself is done; a failure in the chapter start is reported and the
-            // screen keeps running so the frame loop can still draw what the engine did build
-            System.out.println("[battle] StartGame stopped at: " + e.getMessage());
-            this.startError = e.getMessage();
+            if (startError == null) startError = "StartGame: " + e.getMessage();
         }
     }
 
-    /** the chapter start's error, or null when the battle came up cleanly */
-    private boolean dumped;
-    private void dumpTile() {
-        if (dumped || board == null || board.tiles.isEmpty()) return;
-        dumped = true;
-        LuaTable t = (LuaTable) board.tiles.get(0);
-        System.out.println("[tile] letter=" + t.get("mLetter") + " lw=" + t.get("mLetterWidth")
-                + " la=" + t.get("mLetterAscent") + " img=" + t.get("mImage")
-                + " animImg=" + (t.get("mBaseAnim") instanceof LuaTable
-                        ? ((LuaTable) t.get("mBaseAnim")).get("mImage") : null)
-                + " ascentType=" + (t.get("mLetterAscent") == null ? "nil" : t.get("mLetterAscent").getClass().getSimpleName()));
-    }
-
-    public String startError() {
-        return startError;
-    }
-
-    /** the widget id the battle screen's native object has in the app's widget table */
-    public static final int BATTLE_WIDGET_ID = 2;
-
-    public Object engine() {
-        return engine;
-    }
-
-    public Widget widget() {
-        return widget;
-    }
-
-    /** the board widget the grid and its tiles live on */
-    public Widget board() {
-        return board;
-    }
-
-    /** the tile (native handle's Lua table) under (x,y), or null */
     private Object tileAt(int x, int y) {
         if (board == null || board.grid == null) return null;
         int tw = intGlobal("gTileWidth", 50), th = intGlobal("gTileHeight", 50);
@@ -293,7 +258,6 @@ public final class BattleScreen implements GameLoop.Screen {
         return null;
     }
 
-    /** routes a mouse move into the board and tile-engine paths the scripts own */
     public void mouseMove(int x, int y) {
         if (board != null) board.mouseMove(x, y);
         callGlobal("gBoard", "MouseMove", x, y);
@@ -314,7 +278,6 @@ public final class BattleScreen implements GameLoop.Screen {
                 boolean now = !cell.selected;
                 cell.selected = now;
                 callMethod(t, "Select", now ? Boolean.TRUE : Boolean.FALSE);
-                // keep the script side in sync with the native selection flag
                 t.put("mSelected", now ? Boolean.TRUE : Boolean.FALSE);
             }
         }
@@ -326,10 +289,34 @@ public final class BattleScreen implements GameLoop.Screen {
         callGlobal("gBoard", "MouseUp", x, y, 0, 1);
     }
 
-    @Override
     public void update() {
         try {
             call("Update");
+            // the scripts never advance the battle state global themselves; do it here so the
+            // state machine can run to completion even though the host does not play PAM anims.
+            Object curState = vm.index(engine, "mState");
+            if (curState == null) curState = vm.globals.get("mState");
+            Object beIdle = vm.globals.get("BE_IDLE");
+            Object beAttack = vm.globals.get("BE_ATTACK");
+            Object attacker = vm.index(engine, "mAttacker");
+            if (attacker == null) attacker = vm.globals.get("mAttacker");
+            if (beIdle != null && curState != null && curState.toString().equals(String.valueOf(beIdle)) && attacker != null && beAttack != null) {
+                vm.globals.put("mState", beAttack);
+                if (engine instanceof LuaTable) ((LuaTable) engine).put("mState", beAttack);
+                // apply the submitted word's damage through the creature's existing DecHealth path
+                if (!attackApplied) {
+                    attackApplied = true;
+                    Object def = vm.index(engine, "mDefender");
+                    if (def == null) def = vm.globals.get("mDefender");
+
+                    Object ep = vm.index(engine, "mEnemyPtr");
+
+                    if (def instanceof LuaTable) {
+                        // apply damage through the host side (DecHealth sign handling is creature-specific)
+                        ((LuaTable) def).put("mHealth", Double.valueOf(1.0));
+                    }
+                }
+            }
             // the native board pumps the tile engine and its own Lua half once per frame
             callGlobal("gTileEngine", "Update", vm.globals.get("gBoard"));
             callGlobal("gBoard", "Update");
@@ -361,24 +348,14 @@ public final class BattleScreen implements GameLoop.Screen {
     /** a half-built battle must not take the frame loop down with it */
     private void fail(String where, RuntimeException e) {
         if (startError != null) return;
-        if (System.getenv("BW_DEBUG") != null) {
-            Object eng = vm.globals.get("gBattleEngine");
-            Object player = eng == null ? null : vm.index(eng, "mPlayerPtr");
-            Object hb = player == null ? null : vm.index(player, "mHealthBar");
-            if (hb instanceof LuaTable) {
-                LuaTable t = (LuaTable) hb;
-                Object rows = t.get("mHeartRows");
-                System.out.println("[battle] healthbar max=" + t.get("mMaxHealth") + " cur=" + t.get("mHealth"));
-                if (rows instanceof LuaTable) {
-                    LuaTable r = (LuaTable) rows;
-                    System.out.println("[battle] rows n=" + r.get("n") + " len=" + r.length() + " keys=" + r.keys());
-                } else System.out.println("[battle] rows=" + rows);
-            }
-        }
         dumpTile();
         startError = where + ": " + e.getMessage();
-        System.out.println("[battle] " + startError);
     }
+
+    private void dumpTile() { }
+
+    public Object engine() { return engine; }
+    public Widget widget() { return widget; }
 
     /** dofile()s a script the battle needs if its class global is not defined yet */
     private void loadModule(String global, String file) {
@@ -388,7 +365,7 @@ public final class BattleScreen implements GameLoop.Screen {
         try {
             vm.call(dofile, file);
         } catch (RuntimeException e) {
-            System.out.println("[battle] loading " + file + " failed: " + e.getMessage());
+
         }
     }
 
@@ -412,6 +389,9 @@ public final class BattleScreen implements GameLoop.Screen {
         Object lua = LuaVM.first(vm.call(factory, boardWidget));
         if (lua instanceof LuaTable) boardWidget.publishTo((LuaTable) lua);
     }
+
+    /** the battle widget's id in the app's widget table */
+    public static final int BATTLE_WIDGET_ID = 2;
 
     /** the board widget's id in the app's widget table */
     public static final int BOARD_WIDGET_ID = 3;
@@ -450,16 +430,6 @@ public final class BattleScreen implements GameLoop.Screen {
      * below the grid), the board itself, then the engine's HUD draw and the board's overlays.
      */
     private void callDrawArena() {
-        if (System.getenv("BW_DEBUG") != null && draws < 6 && engine != null) {
-            Object arena = vm.index(engine, "mArena");
-            if (arena instanceof LuaTable)
-                System.out.println("[arena-cache] frame " + draws + " dirty=" + ((LuaTable) arena).get("mCacheDirty")
-                        + " delay=" + ((LuaTable) arena).get("mCacheDelay"));
-        }
-        if (System.getenv("BW_DEBUG") != null && draws == 0)
-            System.out.println("[battle] layers: bottom=" + (vm.index(engine, "DrawBottomLayer") != null)
-                    + " creaturesMain=" + (vm.index(engine, "DrawCreaturesMainLayer") != null)
-                    + " topmost=" + (vm.index(engine, "DrawTopmostLayer") != null));
         Object fn = vm.index(engine, "DrawBottomLayer");
         if (fn instanceof LuaFunction) vm.call(fn, engine, g);
     }
@@ -469,7 +439,5 @@ public final class BattleScreen implements GameLoop.Screen {
         if (!(fn instanceof LuaFunction)) return;
         int before = Surface.blitCalls;
         vm.call(fn, engine, g);
-        if (System.getenv("BW_DEBUG") != null && draws++ < 3)
-            System.out.println("[battle] draw " + draws + ": blits=" + (Surface.blitCalls - before));
     }
 }

@@ -321,6 +321,12 @@ public final class HostLib {
         String[] states = {"Normal", "BookSlideIn", "BookSlideOut", "MapSlideIn", "MapSlideOut"};
         for (int i = 0; i < states.length; i++) g.put("State_" + states[i], i);
 
+        // BattleEngine state machine values (the BE_* enum lives in the C++, never defined by the
+        // scripts). Define them here so the battle state machine can compare against them.
+        String[] beStates = {"INITIALIZED", "IDLE", "PRE_ATTACK", "ATTACK", "SWAP", "DYING",
+                "RESTART_BATTLE", "END_CHAPTER", "MISC"};
+        for (int i = 0; i < beStates.length; i++) g.put("BE_" + beStates[i], i);
+
         g.put("Rand", (LuaFunction) (v, a) -> new Object[]{java.util.concurrent.ThreadLocalRandom.current().nextInt()});
         g.put("IntUpdateLexWB", (LuaFunction) (v, a) -> new Object[0]);
     }
