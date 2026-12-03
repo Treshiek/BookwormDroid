@@ -417,7 +417,7 @@ public final class RenderTest {
         Object e = battle[0].engine();
         StringBuilder sb = new StringBuilder();
         sb.append("widgetState=").append(battle[0].widget().state);
-        for (String f : new String[]{"mState", "mStageNum", "mRounds", "mPlayingCutScene", "mCurrentCutScene",
+        for (String f : new String[]{"mState", "mStageNum", "mRounds", "mRoundWords", "mPlayingCutScene", "mCurrentCutScene",
                 "mPlayerPtr", "mArena", "mEnemies", "mBoard", "mAttacker", "mDefender", "mWordSubmitted"}) {
             Object v = vm.index(e, f);
             if (v == null) v = vm.globals.get(f);

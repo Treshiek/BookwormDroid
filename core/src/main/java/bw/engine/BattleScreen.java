@@ -307,6 +307,20 @@ public final class BattleScreen implements GameLoop.Screen {
                 try { callMethod(opp, "DecHealth", damage); } catch (RuntimeException e) { }
                 System.out.println("[BS] damage=" + damage + " opp hp " + hpBefore + "->" + ((LuaTable) opp).get("mHealth") + " mRounds=1");
             }
+            Object rw = vm.index(engine, "mRoundWords");
+            if (rw == null) rw = vm.globals.get("mRoundWords");
+            System.out.println("[BS] mRoundWords=" + rw);
+            if (rw instanceof LuaTable) {
+                for (Object k : ((LuaTable) rw).keys()) {
+                    Object v = ((LuaTable) rw).get(k);
+                    System.out.println("[BS]   roundWord[" + k + "]=" + v);
+                    if (v instanceof LuaTable) {
+                        for (Object kk : ((LuaTable) v).keys()) {
+                            System.out.println("[BS]      " + kk + "=" + ((LuaTable) v).get(kk));
+                        }
+                    }
+                }
+            }
         }
         if (engine instanceof LuaTable) ((LuaTable) engine).put("mRounds", 1L);
         Object beIdle = vm.globals.get("BE_IDLE");
