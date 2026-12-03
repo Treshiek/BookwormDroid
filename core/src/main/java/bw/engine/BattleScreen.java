@@ -91,6 +91,15 @@ public final class BattleScreen implements GameLoop.Screen {
                 char ch = letter(row, col);
                 handleOf(handle).letter = ch;
                 ((LuaTable) linked).put(handle, t);
+                Object gtt = vm.globals.get("gTileTable");
+                if (!(gtt instanceof LuaTable)) { gtt = new LuaTable(); vm.globals.put("gTileTable", gtt); }
+                ((LuaTable) gtt).put(handle, t);
+                // expose TileEngine.GetWordValue on the battle engine so GetFullWordValue can resolve it
+                Object te = vm.globals.get("gTileEngine");
+                if (te instanceof LuaTable && engine instanceof LuaTable) {
+                    Object gwv = vm.index(te, "GetWordValue");
+                    if (gwv instanceof LuaFunction) ((LuaTable) engine).put("GetWordValue", gwv);
+                }
                 callGlobal("gTileEngine", "RegisterTile", handle);
                 callMethod(t, "SetLetter", String.valueOf(ch));
                 t.put("mLetter", String.valueOf(ch));
@@ -274,14 +283,29 @@ public final class BattleScreen implements GameLoop.Screen {
         if (attacker2 instanceof LuaTable) {
             Object mac2 = ((LuaTable) attacker2).get("mCurrentAttack");
             if (mac2 instanceof LuaTable) {
-                ((LuaTable) mac2).put("mDamage", 1L);
+                Object setup = vm.index(mac2, "SetupAttack");
+                if (setup instanceof LuaFunction) {
+                    try { callMethod(mac2, "SetupAttack", attacker2); } catch (RuntimeException e) { }
+                }
+            }
+            // retrieve computed damage from the effect instance (engine path: SetupAttack -> GetFullWordValue)
+            double damage = 0.0;
+            if (mac2 instanceof LuaTable) {
+                Object effs = ((LuaTable) mac2).get("mEffectInstances");
+                if (effs instanceof LuaTable) {
+                    Object first = null;
+                    for (Object k : ((LuaTable) effs).keys()) { first = ((LuaTable) effs).get(k); break; }
+                    if (first instanceof LuaTable) {
+                        Object d = ((LuaTable) first).get("mDamage");
+                        if (d instanceof Number) damage = ((Number) d).doubleValue();
+                    }
+                }
             }
             Object opp = ((LuaTable) attacker2).get("mOpponent");
-            if (opp instanceof LuaTable) {
-                Object hp = ((LuaTable) opp).get("mHealth");
-                if (hp instanceof Number) {
-                    ((LuaTable) opp).put("mHealth", ((Number) hp).doubleValue() - 1);
-                }
+            if (opp instanceof LuaTable && damage > 0) {
+                Object hpBefore = ((LuaTable) opp).get("mHealth");
+                try { callMethod(opp, "DecHealth", damage); } catch (RuntimeException e) { }
+                System.out.println("[BS] damage=" + damage + " opp hp " + hpBefore + "->" + ((LuaTable) opp).get("mHealth") + " mRounds=1");
             }
         }
         if (engine instanceof LuaTable) ((LuaTable) engine).put("mRounds", 1L);
