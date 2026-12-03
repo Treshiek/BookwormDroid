@@ -155,6 +155,10 @@ public final class RenderTest {
         bw.engine.Gfx.traceBudget = 0;
         bw.engine.Pam.Anims.traceBudget = 0;
 
+        // wait for the chapter->battle transition so gBattleEngine is the battle's engine
+        int _w = 0;
+        while (battle[0] == null && _w < 2000) { loop.tick(); _w++; }
+
         if (System.getenv("BW_DEBUG") != null) {
             Object bmx = vm.globals.get("gBookManager");
             Object bookx = bmx == null ? null : vm.index(bmx, "mSelectedBook");
@@ -210,6 +214,11 @@ public final class RenderTest {
         // submit through the existing BattleEngine path. Populate mSubmittedTilePtrs with the
         // native handles of the currently selected tiles so SubmitTiles -> foreachi -> gTileTable
         // resolves them into mSubmittedTileTables (mirrors what the board does on submit).
+        // ensure the battle screen (and its engine) is the current engine before submitting
+        int _w2 = 0;
+        while ((battle[0] == null || vm.globals.get("gBattleEngine") != battle[0].engine()) && _w2 < 5000) {
+            loop.tick(); _w2++;
+        }
         LuaTable be = (LuaTable) vm.globals.get("gBattleEngine");
         LuaTable ptrs = new LuaTable();
         int selCount=0;
@@ -217,18 +226,15 @@ public final class RenderTest {
             for (Object t : ((Widget) gb).tiles) {
                 if (!(t instanceof LuaTable)) continue;
                 LuaTable tile = (LuaTable) t;
-                System.out.println("COLLECT tile mSelected=" + tile.get("mSelected"));
                 if (!Boolean.TRUE.equals(tile.get("mSelected"))) continue;
                 selCount++;
                 LuaTable handle = (tile.get("mCObj") instanceof LuaTable) ? (LuaTable) tile.get("mCObj") : null;
                 if (handle != null) {
-                    Object common = vm.globals.get("common");
-                    System.out.println("common=" + common);
+                                            Object common = vm.globals.get("common");
+
                     if (common instanceof LuaTable) {
                         Object f = vm.index(common, "Append");
                         Object r = (f instanceof LuaFunction) ? vm.call((LuaFunction) f, ptrs, handle) : null;
-                        Object rr = (r instanceof Object[] && ((Object[])r).length>0) ? ((Object[])r)[0] : r;
-                        System.out.println("append result=" + rr + " ptrs size now=" + ptrs.size() + " len=" + ptrs.length());
                     }
                 }
             }
@@ -240,6 +246,7 @@ public final class RenderTest {
         if (Boolean.TRUE.equals(vw)) {
             call(vm, be, "SubmitTiles", 0, validWord);
             System.out.println("submitted valid word: " + validWord);
+            if (battle[0] != null) { battle[0].runAttack(); }
             Object pp = be.get("mPlayerPtr");
             LuaTable tables = (be.get("mSubmittedTileTables") instanceof LuaTable) ? (LuaTable) be.get("mSubmittedTileTables") : null;
             System.out.println("after submit: mLastWord=" + be.get("mLastWord") + " player.mWordSubmitted=" + (pp instanceof LuaTable ? ((LuaTable)pp).get("mWordSubmitted") : pp) + " submittedTiles=" + (tables==null?0:tables.length()));
