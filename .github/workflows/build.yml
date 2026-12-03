@@ -22,9 +22,17 @@ jobs:
       - name: Build
         run: ./build.sh
 
+      - name: Package runnable jar
+        run: |
+          cd out
+          jar cfe ../bookwormdroid.jar bw.harness.Boot .
+          cd ..
+
       - name: Upload build output
         uses: actions/upload-artifact@v4
         with:
           name: bookwormdroid-build
-          path: out/
+          path: |
+            out/
+            bookwormdroid.jar
           if-no-files-matched: error
