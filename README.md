@@ -38,13 +38,27 @@ and on-device on ART.
 
 ## Build and run
 
-Needs a JDK 17+.
+Needs a JDK 17+ (any architecture, including ARM64).
 
 ```sh
 ./build.sh                                   # compile
 ./build.sh "/path/to/main.pak"               # compile and boot the real scripts
 BW_TRACE=1 ./build.sh "/path/to/main.pak"    # also list every module as it loads
 ```
+
+### Run a built copy
+
+```sh
+./package.sh                                 # build bookwormdroid.jar
+./run.sh                                     # boot (defaults to ./main.pak)
+./run.sh /path/to/main.pak                   # boot a pak file
+./run.sh /path/to/game/dir                   # boot a directory (main.pak + loose assets)
+java -jar bookwormdroid.jar --help            # CLI help
+```
+
+`bookwormdroid.jar` is a plain JVM jar: it runs on x86_64, ARM64, and any other platform with a
+JDK 17+, with no DirectDraw, Wine, or emulation layer. It is **data-less**: point it at your own
+installed copy of the game.
 
 Expected output:
 

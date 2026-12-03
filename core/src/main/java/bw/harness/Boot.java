@@ -26,8 +26,46 @@ public final class Boot {
     private static final boolean DEBUG = System.getenv("BW_DEBUG") != null;
     private static final boolean TRACE = System.getenv("BW_TRACE") != null;
 
+    public static final String VERSION = "0.1.0";
+
+    private static void usage() {
+        System.out.println("BookwormDroid " + VERSION);
+        System.out.println("Native (no emulation, no Wine, no DirectDraw) engine for Bookworm Adventures Deluxe.");
+        System.out.println();
+        System.out.println("Usage:");
+        System.out.println("  java -jar bookwormdroid.jar [options] [path]");
+        System.out.println();
+        System.out.println("Options:");
+        System.out.println("  -h, --help       show this help and exit");
+        System.out.println("  -V, --version    print version and exit");
+        System.out.println("  --pak, --dir PATH  path to main.pak or a game directory (default: main.pak)");
+        System.out.println();
+        System.out.println("The path may be a main.pak file or a directory containing main.pak plus loose assets.");
+        System.out.println("No game assets are shipped; point at your own copy.");
+    }
+
     public static void main(String[] args) throws Exception {
-        Path pak = Paths.get(args.length > 0 ? args[0] : "main.pak");
+        String pakArg = null;
+        for (int i = 0; i < args.length; i++) {
+            String a = args[i];
+            if (a.equals("-h") || a.equals("--help")) { usage(); return; }
+            if (a.equals("-V") || a.equals("--version")) { System.out.println(VERSION); return; }
+            if (a.equals("--pak") || a.equals("--dir")) {
+                if (i + 1 >= args.length) { System.err.println("missing value for " + a); usage(); return; }
+                pakArg = args[++i];
+                continue;
+            }
+            if (a.startsWith("--")) { System.err.println("unknown option: " + a); usage(); return; }
+            if (pakArg == null) { pakArg = a; }
+            else { System.err.println("unexpected extra argument: " + a); usage(); return; }
+        }
+        if (pakArg == null) pakArg = "main.pak";
+        Path pak = Paths.get(pakArg);
+        if (!java.nio.file.Files.exists(pak)) {
+            System.err.println("error: path does not exist: " + pak);
+            usage();
+            return;
+        }
         Map<String, byte[]> files = Pak.load(pak);
         System.out.println("pak: " + pak + "  entries=" + files.size());
 
