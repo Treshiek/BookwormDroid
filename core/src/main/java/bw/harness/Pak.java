@@ -17,6 +17,29 @@ public final class Pak {
     private Pak() {}
 
     public static Map<String, byte[]> load(Path pak) throws IOException {
+        // A user may point at their own Bookworm game directory instead of main.pak: in that case
+        // locate main.pak inside it and also import any loose asset files (images, sounds, ...) so
+        // the user's own copy works end to end.
+        if (Files.isDirectory(pak)) {
+            Path mainPak = findMainPak(pak);
+            if (mainPak == null) throw new IOException("no main.pak found in " + pak);
+            Map<String, byte[]> out = load(mainPak);
+            int[] imported = {0};
+            try (java.util.stream.Stream<Path> s = Files.walk(pak)) {
+                s.filter(Files::isRegularFile).forEach(f -> {
+                    String rel = pak.relativize(f).toString().replace('\\', '/');
+                    if (rel.equalsIgnoreCase("main.pak")) return;
+                    try {
+                        byte[] b = Files.readAllBytes(f);
+                        out.put(rel, b);
+                        imported[0]++;
+                        System.out.println("  imported: " + rel + " (" + b.length + " bytes)");
+                    } catch (IOException ignored) { }
+                });
+            }
+            System.out.println("game dir: " + pak + "  main.pak: " + mainPak + "  loose assets imported: " + imported[0]);
+            return out;
+        }
         byte[] raw = Files.readAllBytes(pak);
         byte[] d = new byte[raw.length];
         for (int i = 0; i < raw.length; i++) d[i] = (byte) (raw[i] ^ 0xF7);
@@ -50,6 +73,19 @@ public final class Pak {
             off += size;
         }
         return out;
+    }
+
+    private static Path findMainPak(Path dir) throws IOException {
+        // prefer a top-level main.pak, then search recursively
+        Path top = dir.resolve("main.pak");
+        if (Files.isRegularFile(top)) return top;
+        top = dir.resolve("MAIN.PAK");
+        if (Files.isRegularFile(top)) return top;
+        try (java.util.stream.Stream<Path> s = Files.walk(dir)) {
+            return s.filter(Files::isRegularFile)
+                    .filter(p -> p.getFileName().toString().equalsIgnoreCase("main.pak"))
+                    .findFirst().orElse(null);
+        }
     }
 
     private static boolean isFileName(String s) {
