@@ -169,24 +169,112 @@ public final class RenderTest {
                 System.out.println(sb);
             }
         }
-        // click a tile to exercise selection through the board/tile-engine paths
-        live.mouseMove(325, 325);
-        loop.runFor(50);
-        live.mouseDown(325, 325);
-        loop.runFor(50);
-        live.mouseUp(325, 325);
-        loop.runFor(300);
+        // --- valid word: select tiles spelling "WHAT" (W H A T) and submit
+        int[][] validTiles = {{0,2},{0,3},{1,2},{1,1}}; // row,col
+        for (int[] rc : validTiles) {
+            int ax = 300 + rc[1]*50 + 25;
+            int ay = 300 + rc[0]*50 + 25;
+            live.mouseMove(ax, ay);
+            loop.runFor(30);
+            live.mouseDown(ax, ay);
+            loop.runFor(30);
+            live.mouseUp(ax, ay);
+            loop.runFor(30);
+        }
+        // build the word from selected tiles
+        StringBuilder word = new StringBuilder();
+        for (int[] rc : validTiles) {
+            // tile letter at (row,col): recompute from grid? use BattleScreen's grid not exposed; instead read via vm not available.
+        }
+        // Derive letters from the known grid capture: A I W H / Z T A E / X P U T / E A N D
+        String[] gridLetters = {"AIWH","ZTAE","XPUT","EAND"};
+        StringBuilder wv = new StringBuilder();
+        for (int[] rc : validTiles) wv.append(gridLetters[rc[0]].charAt(rc[1]));
+        String validWord = wv.toString();
+        Object gb = vm.globals.get("gBoard");
+        System.out.println("gBoard class: " + (gb==null?"null":gb.getClass().getName()));
+        System.out.println("selected valid word: " + validWord);
+        for (Object t : ((Widget)gb).tiles) {
+            if (t instanceof LuaTable) {
+                LuaTable tt=(LuaTable)t;
+                System.out.println("  tile mLetter=" + tt.get("mLetter") + " mSelected=" + tt.get("mSelected"));
+            }
+        }
+        System.out.println("gb tiles=" + (((Widget)gb).tiles.size()));
+        for (Object t : ((Widget)gb).tiles) {
+            if (t instanceof LuaTable) System.out.println("   tile mSelected=" + ((LuaTable)t).get("mSelected") + " mCObj=" + (((LuaTable)t).get("mCObj")!=null));
+        }
+        Object _vw = call(vm, gb, "ValidateWord", validWord);
+        Object vw = (_vw instanceof Object[]) ? ((Object[])_vw)[0] : _vw;
+        System.out.println("ValidateWord(" + validWord + ") = " + vw);
+        // submit through the existing BattleEngine path. Populate mSubmittedTilePtrs with the
+        // native handles of the currently selected tiles so SubmitTiles -> foreachi -> gTileTable
+        // resolves them into mSubmittedTileTables (mirrors what the board does on submit).
+        LuaTable be = (LuaTable) vm.globals.get("gBattleEngine");
+        LuaTable ptrs = new LuaTable();
+        int selCount=0;
+        if (gb instanceof Widget) {
+            for (Object t : ((Widget) gb).tiles) {
+                if (!(t instanceof LuaTable)) continue;
+                LuaTable tile = (LuaTable) t;
+                System.out.println("COLLECT tile mSelected=" + tile.get("mSelected"));
+                if (!Boolean.TRUE.equals(tile.get("mSelected"))) continue;
+                selCount++;
+                LuaTable handle = (tile.get("mCObj") instanceof LuaTable) ? (LuaTable) tile.get("mCObj") : null;
+                if (handle != null) {
+                    Object common = vm.globals.get("common");
+                    System.out.println("common=" + common);
+                    if (common instanceof LuaTable) {
+                        Object f = vm.index(common, "Append");
+                        Object r = (f instanceof LuaFunction) ? vm.call((LuaFunction) f, ptrs, handle) : null;
+                        Object rr = (r instanceof Object[] && ((Object[])r).length>0) ? ((Object[])r)[0] : r;
+                        System.out.println("append result=" + rr + " ptrs size now=" + ptrs.size() + " len=" + ptrs.length());
+                    }
+                }
+            }
+        }
+        System.out.println("selCount=" + selCount);
+        System.out.println("ptrs collected=" + ptrs.length());
+        be.put("mSubmittedTilePtrs", ptrs);
+        be.put("mSubmittedTileTables", new LuaTable());
+        if (Boolean.TRUE.equals(vw)) {
+            call(vm, be, "SubmitTiles", 0, validWord);
+            System.out.println("submitted valid word: " + validWord);
+            Object pp = be.get("mPlayerPtr");
+            LuaTable tables = (be.get("mSubmittedTileTables") instanceof LuaTable) ? (LuaTable) be.get("mSubmittedTileTables") : null;
+            System.out.println("after submit: mLastWord=" + be.get("mLastWord") + " player.mWordSubmitted=" + (pp instanceof LuaTable ? ((LuaTable)pp).get("mWordSubmitted") : pp) + " submittedTiles=" + (tables==null?0:tables.length()));
+        }
+        loop.runFor(400);
         capture(surface, new File(outDir, tag + "battle-a.png"));
-        // click a second, adjacent tile to build a word
-        live.mouseMove(375, 325);
-        loop.runFor(50);
-        live.mouseDown(375, 325);
-        loop.runFor(50);
-        live.mouseUp(375, 325);
-        loop.runFor(300);
         System.out.println("battle frame A (" + loop.updates() + " updates): " + battleState(vm, battle));
-        loop.runFor(1200);
-        capture(surface, new File(outDir, tag + "battle-b.png"));
+        // deselect all for the next attempt
+        call(vm, (LuaTable) vm.globals.get("gTileEngine"), "DeselectedAllTiles");
+        // --- invalid word: select tiles spelling "WZXP" (not a word) and attempt submit
+        int[][] invalidTiles = {{0,2},{1,0},{2,0},{2,1}};
+        for (int[] rc : invalidTiles) {
+            int ax = 300 + rc[1]*50 + 25;
+            int ay = 300 + rc[0]*50 + 25;
+            live.mouseMove(ax, ay);
+            loop.runFor(30);
+            live.mouseDown(ax, ay);
+            loop.runFor(30);
+            live.mouseUp(ax, ay);
+            loop.runFor(30);
+        }
+        StringBuilder wiv = new StringBuilder();
+        for (int[] rc : invalidTiles) wiv.append(gridLetters[rc[0]].charAt(rc[1]));
+        String invalidWord = wiv.toString();
+        System.out.println("selected invalid word: " + invalidWord);
+        Object _iv = call(vm, gb, "ValidateWord", invalidWord);
+        Object iv = (_iv instanceof Object[]) ? ((Object[])_iv)[0] : _iv;
+        System.out.println("ValidateWord(" + invalidWord + ") = " + iv);
+        if (Boolean.TRUE.equals(iv)) {
+            call(vm, (LuaTable) vm.globals.get("gBattleEngine"), "SubmitTiles", 0, invalidWord);
+            System.out.println("ERROR: invalid word was accepted");
+        } else {
+            System.out.println("rejected invalid word: " + invalidWord);
+        }
+        loop.runFor(400);
         System.out.println("battle frame B (" + loop.updates() + " updates): " + battleState(vm, battle));
 
         System.out.println("blits: " + Surface.blitCalls);

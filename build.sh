@@ -11,7 +11,12 @@ JAVAC=${JAVAC:-javac}
 JAVA=${JAVA:-java}
 
 rm -rf out
+mkdir -p out
 "$JAVAC" -d out $(find core/src/main/java -name '*.java')
+# carry bundled resources (word list, etc.) onto the classpath
+if [ -d core/src/main/resources ]; then
+    cp -r core/src/main/resources/. out/
+fi
 
 if [ -n "$1" ]; then
     "$JAVA" -Xmx1g -cp out bw.harness.Boot "$1"

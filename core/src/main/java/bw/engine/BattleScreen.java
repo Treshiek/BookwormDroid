@@ -118,10 +118,10 @@ public final class BattleScreen implements GameLoop.Screen {
                 if (anim instanceof LuaTable && basic != null) callMethod(anim, "SetImage", basic);
                 char ch = letter(row, col);
                 handleOf(handle).letter = ch;
-                callMethod(t, "SetLetter", String.valueOf(ch));
-                t.put("mLetter", String.valueOf(ch));
                 ((LuaTable) linked).put(handle, t);
                 callGlobal("gTileEngine", "RegisterTile", handle);
+                callMethod(t, "SetLetter", String.valueOf(ch));
+                t.put("mLetter", String.valueOf(ch));
             }
         }
         if (System.getenv("BW_DEBUG") != null)
@@ -133,12 +133,12 @@ public final class BattleScreen implements GameLoop.Screen {
      * The tile's letter. The original board's letter bag was native; the port deals from the same
      * alphabet the game's tiles use, with enough vowels on the grid for words to form.
      */
+    // English letter frequencies (Scrabble-style weighting) used in place of the original
+    // native letter bag, which is not present in the pak scripts.
+    private static final String LETTER_BAG =
+            "AAAAAAAAAABBCCDDDDEEEEEEEEEEEEFFGGGHHIIIIIIJKLLLLMMNNNNNNOOOOOPPQRRRRRRSSSSTTTTTUUUVVWWXYYZ";
     private char letter(int row, int col) {
-        double r = random.nextDouble();
-        // shared vowels so the grid can form words: every third tile is a vowel
-        boolean vowel = (row * 4 + col) % 3 == 0;
-        String bag = vowel ? "AEIOU" : "BCDFGHKLMNPRSTWY";
-        return bag.charAt((int) (r * bag.length() % bag.length()));
+        return LETTER_BAG.charAt(random.nextInt(LETTER_BAG.length()));
     }
 
     private final java.util.Random random = new java.util.Random(1);
@@ -344,11 +344,12 @@ public final class BattleScreen implements GameLoop.Screen {
         try {
             callDrawArena();
             callGlobal("gBattleEngine", "DrawCreaturesMainLayer", g);
-            // the board widget paints the letter grid between the creature layers
-            callGlobal("gTileEngine", "Draw", g, Boolean.TRUE);
             callGlobal("gBattleEngine", "DrawCreaturesTopLayer", g);
             callDraw();
-            // tiles are painted by the script side (TileEngine:Draw -> Tile:Draw) so the grid stays 1:1
+            // tiles are painted by the script side (TileEngine:Draw -> Tile:Draw); reset the arena's
+            // leftover clip rect first and draw after the HUD's opaque panel so they stay visible
+            surface.resetClip();
+            callGlobal("gTileEngine", "Draw", g, Boolean.TRUE);
             callGlobal("gBattleEngine", "DrawTopmostLayer", g);
             drawOverlays();
         } catch (RuntimeException e) {

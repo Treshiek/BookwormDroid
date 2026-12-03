@@ -1,5 +1,7 @@
 package bw.engine;
 
+import bw.engine.Dictionary;
+
 import bw.lua.LuaFunction;
 import bw.lua.LuaObject;
 import bw.lua.LuaVM;
@@ -324,7 +326,10 @@ public final class Widget implements LuaObject {
                 if (gh instanceof Number) th = ((Number) gh).intValue();
                 return new Object[]{n * tw, th};
             };
-            case "ValidateWord": case "CheckIfWordStillValid": return (LuaFunction) (vm, a) -> new Object[]{Boolean.TRUE};
+            case "ValidateWord": case "CheckIfWordStillValid": return (LuaFunction) (vm, a) -> {
+                String w = a.length > 0 && a[0] != null ? String.valueOf(a[0]).trim().toLowerCase() : "";
+                return new Object[]{Dictionary.isValid(w)};
+            };
             case "GetState": return (LuaFunction) (vm, a) -> new Object[]{state};
             case "SetState": return (LuaFunction) (vm, a) -> { state = n(a, 0, state); return NO; };
             case "Draw": return (LuaFunction) (vm, a) -> {
