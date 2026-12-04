@@ -33,6 +33,7 @@ public final class DesktopApp {
         java.io.File profile = new java.io.File(System.getProperty("user.home"), ".bookwormdroid/profile.txt");
         Engine engine = Engine.open(files, new AwtDecoder(), profile,
                 name -> Boot.resolve(files, name), mainChunk);
+        engine.setExitAction(() -> System.exit(0));
 
         SwingUtilities.invokeLater(() -> {
             JFrame frame = new JFrame("BookwormDroid");

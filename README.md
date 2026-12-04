@@ -21,9 +21,15 @@ Working today:
 - First slice of the host layer: `sexy`, `profile`, `EXTENSION`, `KeyCode`, `Rand`.
 - **`main.LoadRequiredScripts()` runs to completion: 135 script modules loaded, 519 globals defined,
   zero unimplemented host calls.**
+- The book/chapter screen, the tile board and the battle engine, drawn from the game's own art.
+- The **main menu** (the screen the original implemented in C++): the 800x600 backdrop, the logo and
+  the Adventure/Quit entries exist; Adventure drops into the chapter map and Quit closes the host.
 
-Not implemented yet: rendering, fonts, audio, PAM animation, the tile/battle engines, widgets, and the
-C++-only screens (main menu, options, profile, credits). Those are the remaining work.
+The title-screen art is JPEG 2000. The desktop host decodes it with the ImageIO reader in `lib/`
+(BSD-2-Clause) and the Android app with the bundled OpenJPEG (`jp2-android`).
+
+Not implemented yet: audio, the options/profile/credits screens the original implemented in C++, and
+the remaining menu entries (Mini-Games, Arena, Hall of Fame). Those are the remaining work.
 
 ## Layout
 
@@ -53,7 +59,8 @@ BW_TRACE=1 ./build.sh "/path/to/main.pak"    # also list every module as it load
 ./run.sh                                     # boot (defaults to ./main.pak)
 ./run.sh /path/to/main.pak                   # boot a pak file
 ./run.sh /path/to/game/dir                   # boot a directory (main.pak + loose assets)
-java -cp out bw.harness.Play /path/to/main.pak # open the desktop game window
+java -cp "out:lib/*" bw.harness.Play /path/to/main.pak # open the desktop game window
+java -cp "out:lib/*" bw.harness.EngineTest /path/to/main.pak # headless smoke test
 java -jar bookwormdroid.jar --help            # CLI help
 ```
 

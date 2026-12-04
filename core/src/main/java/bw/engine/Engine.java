@@ -31,6 +31,8 @@ public final class Engine implements GameLoop.Screen {
     private Widget bookWidget;
     private Object bookManager;
     private GameLoop.Screen delegate;
+    private MainMenuScreen menu;
+    private Runnable exitAction;
     private int mouseX, mouseY;
 
     private Engine(LuaVM vm, App app, Surface surface, Resources resources, Widget bookWidget,
@@ -93,11 +95,30 @@ public final class Engine implements GameLoop.Screen {
         // BookManager:Update only enters the chapter map from State_MapSlideIn
         call(vm, bookWidget, "SetState", intGlobal(vm, "State_MapSlideIn", 3));
         call(vm, bm, "InitComponentCoords", intGlobal(vm, "State_MapSlideIn", 3));
+
+        // the app starts on the title screen, exactly like the original; the book stays initialised
+        // underneath, so Adventure just drops straight into the chapter map
+        MainMenuScreen title = new MainMenuScreen(app, engine::enterBook, engine::quit);
+        engine.menu = title;
+        engine.delegate = title;
         return engine;
     }
 
     /** current screen the loop is driving (the book map until the app hands over to the battle) */
     public GameLoop.Screen screen() { return delegate != null ? delegate : this; }
+
+    /** leaves the title screen for the chapter map (also the way back from the in-game menu) */
+    public void enterBook() { delegate = null; }
+
+    /** shows the title screen again, freezing the book screen underneath */
+    public void showMenu() { if (menu != null) delegate = menu; }
+
+    /** what the menu's Quit entry runs (the host decides how to close: activity or window) */
+    public void setExitAction(Runnable action) { exitAction = action; }
+
+    private void quit() {
+        if (exitAction != null) exitAction.run();
+    }
 
     public long updates() { return loop.updates(); }
 
@@ -124,6 +145,7 @@ public final class Engine implements GameLoop.Screen {
     public void mouseMove(int x, int y) {
         mouseX = x;
         mouseY = y;
+        if (delegate == menu) { menu.mouseMove(x, y); return; }
         if (delegate instanceof BattleScreen) { ((BattleScreen) delegate).mouseMove(x, y); return; }
         bookWidget.mouseMove(x, y);
         call(vm, bookManager, "MouseMove", x, y);
@@ -132,6 +154,7 @@ public final class Engine implements GameLoop.Screen {
     public void mouseDown(int x, int y) {
         mouseX = x;
         mouseY = y;
+        if (delegate == menu) { menu.mouseDown(x, y); return; }
         if (delegate instanceof BattleScreen) { ((BattleScreen) delegate).mouseDown(x, y); return; }
         bookWidget.mouseDown(x, y);
     }
@@ -139,9 +162,19 @@ public final class Engine implements GameLoop.Screen {
     public void mouseUp(int x, int y) {
         mouseX = x;
         mouseY = y;
+        if (delegate == menu) { menu.mouseUp(x, y); return; }
         if (delegate instanceof BattleScreen) { ((BattleScreen) delegate).mouseUp(x, y); return; }
         Widget.Button pressed = bookWidget.mouseUp(x, y);
-        if (pressed == null) call(vm, bookManager, "MouseUp", x, y, 0, 1);
+        if (pressed == null) {
+            call(vm, bookManager, "MouseUp", x, y, 0, 1);
+        } else if ("ButtonId_Options".equals(pressed.name)) {
+            // the original opens the C++ options screen here; until that screen exists the menu is
+            // the closest thing, and Adventure brings the chapter map straight back
+            showMenu();
+        } else {
+            // the screen's buttons run their Lua handlers (ContinueButtonPressed, ReturnToBookScreen)
+            bookWidget.buttonDepress(vm, pressed);
+        }
     }
 
     public int mouseX() { return mouseX; }

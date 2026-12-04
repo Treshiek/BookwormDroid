@@ -92,6 +92,9 @@ public final class Resources {
             }
             String p = at.getOrDefault("path", id).replace('\\', '/');
             if (!path.isEmpty()) p = path.replace('\\', '/') + "/" + p;
+            // a few manifests spell their base path "images\\\\mainmenu", which becomes a double slash
+            // after the separator fix above; the pak keys never have one
+            while (p.contains("//")) p = p.replace("//", "/");
             switch (name) {
                 case "Image": images.put(full, new Entry(full, p, cols)); break;
                 case "Font": fonts.put(full, new Entry(full, p, 1)); break;

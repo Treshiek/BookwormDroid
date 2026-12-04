@@ -3,6 +3,8 @@ out/
 *.jar
 # keep the Gradle wrapper jar so ./gradlew works from a clone
 !android/gradle/wrapper/gradle-wrapper.jar
+# and the JPEG 2000 ImageIO reader the desktop host needs for the title-screen art
+!lib/*.jar
 *.apk
 .gradle/
 build/

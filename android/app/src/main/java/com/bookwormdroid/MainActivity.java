@@ -63,6 +63,7 @@ public final class MainActivity extends Activity {
             File profile = new File(getFilesDir(), "profile.txt");
             Engine engine = Engine.open(files, new AndroidDecoder(), profile,
                     name -> Boot.resolve(files, name), mainChunk);
+            engine.setExitAction(() -> runOnUiThread(this::finish));
             GameView view = new GameView(this, engine);
             runOnUiThread(() -> setContentView(view));
         } catch (Throwable t) {

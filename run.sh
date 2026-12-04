@@ -15,8 +15,12 @@ if [ ! -d out ] || [ -z "$(ls out 2>/dev/null)" ]; then
     JAVAC="$JAVAC" JAVA="$JAVA" ./build.sh
 fi
 
+# lib/ holds the optional JPEG 2000 ImageIO reader: the title-screen art is .jp2, which the JDK
+# cannot decode on its own
+CP=out
+if [ -d lib ]; then CP="$CP:lib/*"; fi
 if [ -f bookwormdroid.jar ]; then
-    exec "$JAVA" -Xmx1g -jar bookwormdroid.jar "$@"
+    exec "$JAVA" -Xmx1g -cp "bookwormdroid.jar:$CP" bw.harness.Boot "$@"
 else
-    exec "$JAVA" -Xmx1g -cp out bw.harness.Boot "$@"
+    exec "$JAVA" -Xmx1g -cp "$CP" bw.harness.Boot "$@"
 fi

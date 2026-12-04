@@ -50,7 +50,8 @@ aapt dump badging app-debug.apk
 
 unzip -l app-debug.apk
   lib/arm64-v8a/libbookwormabi.so
-  classes.dex … classes5.dex
+  lib/arm64-v8a/libopenjpeg.so
+  classes.dex … classes6.dex
 ```
 
 The dex contains `bw/engine/Engine`, `bw/engine/Surface`, `bw/harness/Pak` (including
@@ -60,7 +61,9 @@ The dex contains `bw/engine/Engine`, `bw/engine/Surface`, `bw/harness/Pak` (incl
 
 - `MainActivity` opens the file picker (`ACTION_OPEN_DOCUMENT`), reads the chosen `main.pak` into
   memory, parses it with `bw.harness.Pak.loadBytes`, then boots `bw.engine.Engine`.
-- `AndroidDecoder` implements `bw.engine.Decoder` with `BitmapFactory` (desktop uses ImageIO).
+- `AndroidDecoder` implements `bw.engine.Decoder` with `BitmapFactory` (desktop uses ImageIO), and
+  falls back to the bundled OpenJPEG (`jp2-android`, BSD-2-Clause) for the title screen's JPEG 2000
+  art, which `BitmapFactory` cannot read.
 - `GameView` runs the game loop on a render thread, copies `Surface.px` into a `Bitmap`, and
   scales it to the screen. Touch maps to `Engine.mouseMove/Down/Up` in the 800×600 game space.
 - The portable core is compiled directly from `../core/src/main/java`; the desktop-only AWT files
@@ -70,6 +73,8 @@ The dex contains `bw/engine/Engine`, `bw/engine/Surface`, `bw/harness/Pak` (incl
 
 - Only `main.pak` is read; loose-asset directories are a desktop convenience so far, not yet wired
   into the SAF flow.
+- The main menu is drawn and clickable (Adventure/Quit), but it has only been run on a desktop JVM;
+  it has not been exercised on an arm64 device or emulator.
 - Audio is not implemented (same as the core).
 - Rendering is a software blit upscaled to the view; a GLES backend can replace `GameView.render`
   later without touching the core.

@@ -24,6 +24,10 @@ public final class EngineTest {
                 name -> Boot.resolve(files, name), mainChunk);
         System.out.println("engine: " + engine.width + "x" + engine.height);
 
+        // the app opens on the title screen: draw it once, then run the book/battle path
+        engine.tick();
+        engine.enterBook();
+
         int before = Surface.blitCalls;
         engine.runFor(1500);
         int blits = Surface.blitCalls - before;

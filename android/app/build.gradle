@@ -58,5 +58,11 @@ android {
     }
 }
 
-// No AndroidX dependencies: the app uses the platform Activity and a platform theme, which keeps
-// the APK free of the AndroidX runtime entirely.
+dependencies {
+    // the title-screen art is JPEG 2000, which android.graphics cannot decode; this bundles
+    // OpenJPEG for the arm64-v8a app (BSD-2-Clause)
+    implementation 'io.github.michaldvorak-gemalto:jp2-android:1.0.5'
+}
+
+// No AndroidX runtime beyond the annotations the JP2 decoder brings in: the app uses the platform
+// Activity and a platform theme.
