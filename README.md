@@ -53,6 +53,7 @@ BW_TRACE=1 ./build.sh "/path/to/main.pak"    # also list every module as it load
 ./run.sh                                     # boot (defaults to ./main.pak)
 ./run.sh /path/to/main.pak                   # boot a pak file
 ./run.sh /path/to/game/dir                   # boot a directory (main.pak + loose assets)
+java -cp out bw.harness.Play /path/to/main.pak # open the desktop game window
 java -jar bookwormdroid.jar --help            # CLI help
 ```
 
@@ -86,3 +87,10 @@ scripts run directly on ART on an ARM64 device. The remaining work is the engine
 call (`Graphics`, fonts, tiles, PAM, audio), plus an Android GLES shell.
 
 See the feasibility report for the full layer-by-layer breakdown and effort estimate.
+
+## Android app
+
+The `android/` module is a minimal installable shell: a SAF picker for the user's own `main.pak`,
+the portable `Engine` driven from a `SurfaceView`, and `BitmapFactory`-based image decoding. It is
+built with the Android SDK (see [`android/README.md`](android/README.md)); it cannot be built in the
+Codebuff cloud workspace, which has no Android SDK, so no APK ships from there.

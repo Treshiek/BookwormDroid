@@ -40,7 +40,11 @@ public final class Pak {
             System.out.println("game dir: " + pak + "  main.pak: " + mainPak + "  loose assets imported: " + imported[0]);
             return out;
         }
-        byte[] raw = Files.readAllBytes(pak);
+        return loadBytes(Files.readAllBytes(pak));
+    }
+
+    /** the same reader for a pak already in memory (Android reads it through the SAF stream) */
+    public static Map<String, byte[]> loadBytes(byte[] raw) {
         byte[] d = new byte[raw.length];
         for (int i = 0; i < raw.length; i++) d[i] = (byte) (raw[i] ^ 0xF7);
 

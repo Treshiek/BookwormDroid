@@ -1,0 +1,51 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.bookwormdroid'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.bookwormdroid"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "0.1.0"
+
+        // the port targets 64-bit ARM; the core is plain Java so any ABI would work
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main {
+            // compile the portable core straight into the app, minus the desktop-only AWT files
+            java {
+                srcDirs += ["../../core/src/main/java"]
+                exclude 'bw/harness/RenderTest.java'
+                exclude 'bw/harness/DesktopApp.java'
+                exclude 'bw/harness/Play.java'
+                exclude 'bw/harness/AwtDecoder.java'
+                exclude 'bw/harness/EngineTest.java'
+            }
+            resources.srcDirs += ["../../core/src/main/resources"]
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+}

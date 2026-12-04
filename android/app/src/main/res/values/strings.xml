@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BookwormDroid</string>
+    <string name="choose_pak">Choose your main.pak</string>
+    <string name="booting">Loading…</string>
+    <string name="error_prefix">Could not start: </string>
+</resources>
