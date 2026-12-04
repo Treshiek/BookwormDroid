@@ -27,16 +27,24 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install SDK platform, build tools and NDK
         run: |
-          sdkmanager --install \
+          set -e
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMAN="$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n 1)"
+          if [ -z "$SDKMAN" ]; then
+            echo "sdkmanager not found under $SDK" >&2
+            exit 1
+          fi
+          echo "using sdkmanager: $SDKMAN"
+          yes | "$SDKMAN" --sdk_root="$SDK" --licenses > /dev/null 2>&1 || true
+          "$SDKMAN" --sdk_root="$SDK" --install \
             "platforms;android-34" \
             "build-tools;34.0.0" \
             "ndk;26.3.11579264" \
             "platform-tools"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
 
       - name: Build debug APK
         working-directory: android
