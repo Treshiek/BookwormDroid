@@ -53,6 +53,8 @@ public final class MainActivity extends Activity {
 
     private void boot(Uri uri) {
         try {
+            String abi = NativeAbi.abi();
+            if (!"arm64-v8a".equals(abi)) throw new IOException("unexpected ABI " + abi);
             byte[] raw = readAll(uri);
             Map<String, byte[]> files = Pak.loadBytes(raw);
             byte[] mainChunk = Boot.find(files, "scripts/main.luc");

@@ -1,6 +1,8 @@
 out/
 *.class
 *.jar
+# keep the Gradle wrapper jar so ./gradlew works from a clone
+!android/gradle/wrapper/gradle-wrapper.jar
 *.apk
 .gradle/
 build/
